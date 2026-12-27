@@ -1,9 +1,14 @@
-MY CLIPPER 7
+CLIPWICH 8
 
 Start
   1. Unzip into a new folder.
   2. Double-click setup.bat once. It installs or updates everything.
-  3. Open My Clipper from your desktop, or with app.bat.
+  3. Open Clipwich from your desktop, or with app.bat.
+
+New in 8.0
+  New name: My Clipper is now Clipwich. Your clips, settings and models stay where they are.
+  Trending tab: the biggest live streamers on Twitch and their most watched clips. "Clip this" fetches
+  that moment and makes it in your style. Needs your own free Twitch key, kept in twitch_key.json.
 
 New in 7.8
   Post button on every clip in the Library. The AI suggests titles, a description and hashtags for
@@ -43,7 +48,7 @@ License
 
 Make a setup.exe to share
   Double-click build-installer.bat once. It installs the free Inno Setup tool, then makes
-  dist\My-Clipper-Setup.exe. Share that file. It installs My Clipper and everything it needs.
+  dist\Clipwich-Setup.exe. Share that file. It installs Clipwich and everything it needs.
 
 API for scripts and other programs
   Double-click api.bat, then read API.md. python example.py <link or file> shows it working.

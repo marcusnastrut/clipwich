@@ -1,6 +1,6 @@
 @echo off
 cd /d "%~dp0"
-title My Clipper setup
+title Clipwich setup
 where winget >nul 2>nul || (echo winget not found. Install "App Installer" from the Microsoft Store. & pause & exit /b 1)
 
 echo [1/4] Installing or updating the tools. Messages about no newer version are fine.
@@ -22,8 +22,8 @@ if not exist "%OLLAMA%" set "OLLAMA=ollama"
 "%OLLAMA%" pull qwen3:14b || echo   Not downloaded now. The app will fetch it the first time.
 
 echo [4/4] Adding a desktop shortcut...
-powershell -NoProfile -Command "$s=(New-Object -ComObject WScript.Shell).CreateShortcut([Environment]::GetFolderPath('Desktop')+'\My Clipper.lnk');$s.TargetPath='%~dp0.venv\Scripts\pythonw.exe';$s.Arguments='app.py';$s.WorkingDirectory='%~dp0.';$s.Save()"
+powershell -NoProfile -Command "$s=(New-Object -ComObject WScript.Shell).CreateShortcut([Environment]::GetFolderPath('Desktop')+'\Clipwich.lnk');$s.TargetPath='%~dp0.venv\Scripts\pythonw.exe';$s.Arguments='app.py';$s.WorkingDirectory='%~dp0.';$s.IconLocation='%~dp0icon.ico';$s.Save();Remove-Item ([Environment]::GetFolderPath('Desktop')+'\My Clipper.lnk') -ErrorAction SilentlyContinue"
 
 echo.
-echo Setup done. Open My Clipper from your desktop, or with app.bat.
+echo Setup done. Open Clipwich from your desktop, or with app.bat.
 pause

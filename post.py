@@ -35,10 +35,15 @@ def details(clip, settings):
             "streamer": (core.read_json(STREAMERS, {}) or {}).get(clip.parent.name, "")}
 
 
+def save_streamer(folder, name):
+    POSTS.mkdir(parents=True, exist_ok=True)
+    core.write_json(STREAMERS, {**(core.read_json(STREAMERS, {}) or {}), folder: str(name).strip()[:60]})
+
+
 def save(clip, texts=None, streamer=None, posted=None):
     POSTS.mkdir(parents=True, exist_ok=True)
     if streamer is not None:                         # the same for every clip of this stream
-        core.write_json(STREAMERS, {**(core.read_json(STREAMERS, {}) or {}), Path(clip).parent.name: str(streamer).strip()[:60]})
+        save_streamer(Path(clip).parent.name, streamer)
     data = core.read_json(file_of(clip, "saved"), {}) or {}
     if texts is not None:
         data["texts"] = {k: str(v)[:5000] for k, v in texts.items() if k in ("title", "description", "caption")}

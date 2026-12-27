@@ -1,4 +1,4 @@
-"""Send a link or a video file to the My Clipper API and save the clips it makes.
+"""Send a link or a video file to the Clipwich API and save the clips it makes.
     python example.py https://www.twitch.tv/videos/123456789
     python example.py C:/Videos/stream.mp4
 Start api.bat first. Needs only Python; the key is read from the file the API made."""

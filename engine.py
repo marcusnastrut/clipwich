@@ -947,6 +947,35 @@ def check(job):
         line("Ollama", False, "not running, it will be started when needed")
 
 
+def hot(job):
+    """Turn a moment that viewers already liked into one clip, starting and ending on whole sentences."""
+    video, s, m = Path(job["video"]), job["settings"], job["moment"]
+    duration = probe(video)[2]
+    heard = listen(video, s["whisper"], s.get("fixes", ""))
+    lines, at, until = heard["sentences"], m["at"], min(duration, m["at"] + m["length"])
+    begin = max(0.0, at - 0.5)
+    near = [x["start"] for x in lines if x["fresh"] and at - 5 < x["start"] < at + 2]
+    begin = min(near, key=lambda x: abs(x - at), default=begin)
+    end = next((x["end"] for x in lines if x["start"] < until < x["end"] and x["end"] - until < 6), until) + 0.3
+    end = min(duration, max(end, begin + 5))
+    text = " ".join(x["text"] for x in lines if begin - 0.5 <= x["start"] < end)
+    title, hook = m["title"] or "Popular moment", ""
+    if text:
+        try:
+            with timed("writing the title"):
+                title, hook = new_words(s["model"], text)
+        except (OSError, RuntimeError, ValueError, KeyError) as e:
+            log(f"Keeping Twitch's title: {str(e)[:120]}")
+    key = core.key_of(video)
+    thumb = core.PROJECTS / f"{key}-hot.jpg"
+    run(["ffmpeg", "-y", "-loglevel", "error", "-ss", begin + 2, "-i", video, "-frames:v", "1", "-vf", "scale=240:-2", thumb])
+    clip = {"start": round(begin, 2), "end": round(end, 2), "type": "interesting", "title": title or m["title"], "hook": hook or m["title"][:60], "score": 100,
+            "reason": f"{m['views']:,} people watched this moment on Twitch.", "text": text, "thumb": str(thumb) if thumb.exists() else ""}
+    core.write_json(core.project_file(video), {"video": str(video), "duration": duration, "loudness": heard["loudness"], "moments": [clip],
+                                               "facecam": None, "note": "", "rev": time.time()})
+    tell(100, "Moment ready")
+
+
 def post(job):
     import post as p
     try:
@@ -968,7 +997,7 @@ if __name__ == "__main__":
     core.prepare()
     started = time.time()
     task = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
-    {"find": find, "export": export, "facecam": facecam, "check": check, "recheck": recheck, "post": post}[task["task"]](task)
+    {"find": find, "export": export, "facecam": facecam, "check": check, "recheck": recheck, "post": post, "hot": hot}[task["task"]](task)
     if TIMES:
         def spent(t):
             return f"{int(t) // 60} min {int(t) % 60} s" if t >= 60 else f"{t:.0f} s"

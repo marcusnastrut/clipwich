@@ -19,7 +19,7 @@ def key():
 
 
 def call(path, secret, body=None, kind=None):
-    headers = {"Authorization": "Bearer " + secret, "User-Agent": "MyClipper/" + core.VERSION}
+    headers = {"Authorization": "Bearer " + secret, "User-Agent": "Clipwich/" + core.VERSION}
     if kind:
         headers["Content-Type"] = kind
     for again in (True, False):

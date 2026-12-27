@@ -2,7 +2,7 @@
 import hashlib, json, os, re, signal, subprocess, sys
 from pathlib import Path
 
-VERSION = "7.8"
+VERSION = "8.0"
 HERE = Path(__file__).resolve().parent
 WINDOWS = os.name == "nt"
 # Kept outside the app folder, so a new version finds the models, downloads and clips again.
@@ -24,7 +24,7 @@ DEFAULTS = {
 
 def about():
     """Name, credit and the optional donation page, read from about.json so the owner can edit it without touching code."""
-    info = {"name": "My Clipper", "by": "", "license": "", "donate": "", **(read_json(HERE / "about.json", {}) or {})}
+    info = {"name": "Clipwich", "by": "", "license": "", "donate": "", **(read_json(HERE / "about.json", {}) or {})}
     info["donate"] = info["donate"] if isinstance(info["donate"], str) and info["donate"].startswith("https://") else ""
     return {k: (v if isinstance(v, str) else "") for k, v in info.items()}
 

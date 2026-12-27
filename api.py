@@ -1,4 +1,4 @@
-"""My Clipper API: send it a video or a link, get clips back. Start it with api.bat. Docs are in API.md."""
+"""Clipwich API: send it a video or a link, get clips back. Start it with api.bat. Docs are in API.md."""
 import argparse, json, mimetypes, queue, re, secrets, sys, tempfile, threading, time, uuid
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -437,7 +437,7 @@ class Handler(BaseHTTPRequestHandler):
             path = urlparse(self.path).path.rstrip("/") or "/"
             body = self.body() if method != "GET" else {}
             if path in ("/", "/v1/health"):
-                return self.json({"name": "My Clipper API", "version": VERSION, "busy": bool(PROCS) or WORK.qsize() > 0, "docs": "API.md"})
+                return self.json({"name": "Clipwich API", "version": VERSION, "busy": bool(PROCS) or WORK.qsize() > 0, "docs": "API.md"})
             if not self.signed_in():
                 raise ApiError(401, "unauthorized", "Send your key as: Authorization: Bearer <key>. api.bat shows it.")
             if path == "/v1/jobs":
@@ -580,7 +580,7 @@ def main():
         sys.exit(f"Port {ARGS.port} is already in use ({e}). Is the API already running? Or choose another port with --port 8766.")
     server.daemon_threads = True
     refresh_downloader()
-    print(f"\nMy Clipper API is running.\n  Address  http://{'127.0.0.1' if ARGS.host == '0.0.0.0' else ARGS.host}:{ARGS.port}\n  API key  {KEY}\n  Docs     API.md\n")
+    print(f"\nClipwich API is running.\n  Address  http://{'127.0.0.1' if ARGS.host == '0.0.0.0' else ARGS.host}:{ARGS.port}\n  API key  {KEY}\n  Docs     API.md\n")
     if ARGS.host not in ("127.0.0.1", "localhost"):
         print("  Warning: other devices on your network can reach this. They still need the key, but the connection isn't encrypted.\n")
     print("Leave this window open. Press Ctrl+C to stop.", flush=True)

@@ -1,4 +1,4 @@
-# My Clipper API
+# Clipwich API
 
 A small web service on your own computer. Send it a YouTube, Twitch or Instagram link, or a video file on this PC,
 and it gives back finished vertical clips. Other programs, scripts, bots and automations can use it.

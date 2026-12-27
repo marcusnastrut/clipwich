@@ -1,9 +1,9 @@
-"""My Clipper. Starts a small private server on this computer and opens the window."""
+"""Clipwich. Starts a small private server on this computer and opens the window."""
 import json, mimetypes, os, queue, re, secrets, subprocess, sys, tempfile, threading, time, webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
-import core, groq, post, recheck
+import core, groq, post, recheck, twitch
 from downloads import Queue
 
 core.prepare()
@@ -99,7 +99,25 @@ def open_video(path):
     clipper.rev += 1
 
 
+def after_hot(item):
+    """A moment from the Trending tab: make it straight away and put it in the Library."""
+    video, info = item["path"], item["hot"]
+
+    def ready():
+        folder = core.CLIPS / engine_safe(Path(video).stem)
+        post.save_streamer(folder.name, info["streamer"])
+        clipper.add("export", video, then=lambda: twitch.remember(info["id"]), clips=project(video)["moments"], facecam=None)
+    clipper.add("hot", video, then=ready, moment=info)
+
+
+def engine_safe(text):
+    import engine
+    return engine.safe(text)
+
+
 def after_download(item):
+    if item.get("hot"):
+        return after_hot(item)
     if settings["after"] == "nothing":
         return
     video = item["path"]
@@ -208,6 +226,18 @@ def own_clip(b):
     return path
 
 
+def trending(b):
+    who = twitch.streamers(b.get("language", ""), b.get("game", ""), b.get("search", ""))
+    return {"streamers": who, "games": twitch.games()}
+
+
+def clip_this(b):
+    c = b["clip"]
+    if any(i.get("hot", {}).get("id") == c["id"] and i["status"] in ("waiting", "starting", "downloading", "finishing") for i in downloads.items):
+        raise ValueError("This clip is already being made.")
+    downloads.add_hot(*twitch.order(c))
+
+
 def post_save(b):
     clip = own_clip(b)
     if isinstance(b.get("channel"), str) and b["channel"].strip()[:60] != settings["channel"]:
@@ -240,6 +270,12 @@ def do_recheck(b):
 
 ACTIONS = {
     "recheck": do_recheck,
+    "twitch_key": lambda b: twitch.save_key(str(b.get("id", "")), str(b.get("secret", ""))),
+    "twitch_page": lambda b: bool(webbrowser.open(twitch.CONSOLE)),
+    "trending": trending,
+    "hot_clips": lambda b: twitch.clips(b["who"], b.get("period", "day")),
+    "hot_watch": lambda b: bool(webbrowser.open(twitch.clip_page(b["url"]))),
+    "clip_this": clip_this,
     "post": lambda b: post.details(own_clip(b), settings),
     "post_save": post_save,
     "post_ideas": post_ideas,
@@ -298,14 +334,14 @@ class Handler(BaseHTTPRequestHandler):
         q = {k: v[0] for k, v in parse_qs(url.query).items()}
         try:
             if not self.trusted(q.get("t") or self.headers.get("X-Token")):
-                return self.reply(403, b"Open My Clipper from its shortcut.", "text/plain")
+                return self.reply(403, b"Open Clipwich from its shortcut.", "text/plain")
             if url.path == "/":
                 page = (core.HERE / "ui.html").read_text(encoding="utf-8").replace("__TOKEN__", TOKEN)
                 return self.reply(200, page.encode(), "text/html; charset=utf-8")
             if url.path == "/state":
                 last_seen = time.time()
                 return self.json({"downloads": downloads.items, "job": clipper.state, "queued": clipper.jobs.qsize(), "rev": clipper.rev,
-                                  "video": clipper.current, "settings": settings, "groq": bool(groq.key()), "update": update,
+                                  "video": clipper.current, "settings": settings, "groq": bool(groq.key()), "twitch": twitch.ready(), "update": update,
                                   "about": {**core.about(), "version": core.VERSION, "donate": bool(core.about()["donate"])}})
             if url.path == "/media" and allowed(q.get("path", "")):
                 return self.media(Path(q["path"]))
@@ -346,7 +382,7 @@ class Handler(BaseHTTPRequestHandler):
         url = urlparse(self.path)
         body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
         if not self.trusted(self.headers.get("X-Token") or parse_qs(url.query).get("t", [""])[0]):
-            return self.json({"error": "Open My Clipper from its shortcut."}, 403)
+            return self.json({"error": "Open Clipwich from its shortcut."}, 403)
         name = url.path.removeprefix("/do/")
         if name == "bye":   # window closed or reloaded; a reload asks for /state again within seconds
             last_seen = time.time() - IDLE + 6

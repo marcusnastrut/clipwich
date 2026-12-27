@@ -1,6 +1,6 @@
-; My Clipper installer. Run build-installer.bat to turn this into dist\My-Clipper-Setup.exe
-#define AppName "My Clipper"
-#define AppVersion "7.8"
+; Clipwich installer. Run build-installer.bat to turn this into dist\Clipwich-Setup.exe
+#define AppName "Clipwich"
+#define AppVersion "8.0"
 #define AppBy "Marcus"
 
 [Setup]
@@ -14,7 +14,7 @@ PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 OutputDir=dist
-OutputBaseFilename=My-Clipper-Setup
+OutputBaseFilename=Clipwich-Setup
 SetupIconFile=icon.ico
 UninstallDisplayIcon={app}\icon.ico
 Compression=lzma2
@@ -40,6 +40,7 @@ Source: "groq.py"; DestDir: "{app}"; Flags: ignoreversion
 Source: "recheck.py"; DestDir: "{app}"; Flags: ignoreversion
 Source: "track.py"; DestDir: "{app}"; Flags: ignoreversion
 Source: "post.py"; DestDir: "{app}"; Flags: ignoreversion
+Source: "twitch.py"; DestDir: "{app}"; Flags: ignoreversion
 Source: "api.py"; DestDir: "{app}"; Flags: ignoreversion
 Source: "ui.html"; DestDir: "{app}"; Flags: ignoreversion
 Source: "about.json"; DestDir: "{app}"; Flags: ignoreversion
@@ -55,6 +56,12 @@ Source: "icon.ico"; DestDir: "{app}"; Flags: ignoreversion
 #ifexist "LICENSE.txt"
 Source: "LICENSE.txt"; DestDir: "{app}"; Flags: ignoreversion
 #endif
+
+[InstallDelete]
+; shortcuts from when the app was called My Clipper
+Type: files; Name: "{autoprograms}\My Clipper.lnk"
+Type: files; Name: "{autoprograms}\My Clipper API.lnk"
+Type: files; Name: "{autodesktop}\My Clipper.lnk"
 
 [Icons]
 Name: "{autoprograms}\{#AppName}"; Filename: "{app}\.venv\Scripts\pythonw.exe"; Parameters: "app.py"; WorkingDir: "{app}"; IconFilename: "{app}\icon.ico"
@@ -79,7 +86,7 @@ end;
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin
   if (CurUninstallStep = usPostUninstall) and (not UninstallSilent) then
-    if MsgBox('Also delete My Clipper''s settings and downloaded speech models? This frees disk space.' + #13#10#13#10 + 'Your videos and clips are NOT deleted.', mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES then
+    if MsgBox('Also delete Clipwich''s settings and downloaded speech models? This frees disk space.' + #13#10#13#10 + 'Your videos and clips are NOT deleted.', mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES then
       DelTree(ExpandConstant('{localappdata}\MyClipper'), True, True, True);
 end;
 

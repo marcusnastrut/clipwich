@@ -76,6 +76,13 @@ class Queue:
             threading.Thread(target=self._work, args=(item,), daemon=True).start()
         return created
 
+    def add_hot(self, url, section, info, backup):
+        """One popular moment from the Trending tab."""
+        item = {"id": next(self.ids), "url": url, "site": "Twitch", "title": info["title"], "status": "waiting", "pct": 0, "speed": 0, "eta": 0,
+                "done": 0, "total": 0, "path": "", "error": "", "section": section, "opts": {}, "hot": info, "backup": backup}
+        self.items.insert(0, item)
+        threading.Thread(target=self._work, args=(item,), daemon=True).start()
+
     def find(self, id):
         return next(i for i in self.items if i["id"] == id)
 
@@ -134,6 +141,12 @@ class Queue:
                     break
             if item["status"] == "cancelled":
                 return
+            if error and item.get("backup"):         # the stream was deleted or is private: take the finished clip
+                item.update(url=item.pop("backup"), section=None, error="")
+                item["hot"]["at"] = 0.0
+                error = self._attempt(item, False)
+                if item["status"] == "cancelled":
+                    return
             if error:
                 item.update(status="failed", error=explain(error), speed=0)
                 return
