@@ -118,49 +118,58 @@ def join_tokens(data):
                 continue
             begin, end = (tok.get("offsets", {}).get(k, 0) / 1000 for k in ("from", "to"))
             if fresh or raw.startswith(" ") or not words:
-                words.append({"start": begin, "end": end, "word": text})
+                words.append({"start": begin, "end": end, "word": text, "p": float(tok.get("p", 1))})
                 fresh = False
             else:
                 words[-1]["word"] += text
                 words[-1]["end"] = end
+                words[-1]["p"] = min(words[-1]["p"], float(tok.get("p", 1)))
     return words
 
 
-def on_gpu(wav, size):
+LANGUAGE = {}   # what the first listen heard, so short pieces aren't mistaken for another language
+
+
+def on_gpu(wav, size, note="Listening to the video"):
     cli = whisper_cli()
     if not cli:
         raise RuntimeError("the GPU speech engine isn't available here")
     model = core.WHISPER / GGML[size]
     if not model.exists() or model.stat().st_size < 10_000_000:
         fetch(f"https://huggingface.co/ggerganov/whisper.cpp/resolve/main/{GGML[size]}", model, "Getting the speech model")
-    out = wav.with_name("speech")
-    tell(0, "Listening to the video")
-    proc = subprocess.Popen([str(cli), "-m", str(model), "-f", str(wav), "-ojf", "-of", str(out), "-l", "auto", "-mc", "0",
+    out = wav.with_name(wav.stem + "-speech")
+    tell(0, note)
+    proc = subprocess.Popen([str(cli), "-m", str(model), "-f", str(wav), "-ojf", "-of", str(out), "-l", LANGUAGE.get("code", "auto"), "-mc", "0",
                              "-t", str(min(os.cpu_count() or 8, 8)), "-pp"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                             text=True, encoding="utf-8", errors="replace", creationflags=core.NOWIN)
     tail = []
     for line in proc.stdout:
         if m := re.search(r"progress\s*=\s*(\d+)%", line):
-            tell(int(m.group(1)), "Listening to the video")
+            tell(int(m.group(1)), note)
         else:
             tail = (tail + [line.strip()])[-4:]
     if proc.wait():
         raise RuntimeError("whisper stopped: " + " / ".join(tail))
-    return join_tokens(json.loads(Path(str(out) + ".json").read_text(encoding="utf-8", errors="replace")))
+    data = json.loads(Path(str(out) + ".json").read_text(encoding="utf-8", errors="replace"))
+    if (code := (data.get("result") or {}).get("language")):
+        LANGUAGE.setdefault("code", code)
+    return join_tokens(data)
 
 
-def on_cpu(wav, size):
+def on_cpu(wav, size, note="Listening on the processor (slower)"):
     import numpy as np
     from faster_whisper import BatchedInferencePipeline, WhisperModel
-    tell(0, "Listening on the processor (slower)")
+    tell(0, note)
     with wave.open(str(wav)) as w:
         audio = np.frombuffer(w.readframes(w.getnframes()), np.int16).astype(np.float32) / 32768
     model = WhisperModel(size, device="cpu", compute_type="int8", cpu_threads=os.cpu_count() or 8)
-    parts, info = BatchedInferencePipeline(model).transcribe(audio, batch_size=16, word_timestamps=True, vad_filter=True)
+    parts, info = BatchedInferencePipeline(model).transcribe(audio, batch_size=16, word_timestamps=True, vad_filter=True,
+                                                                language=LANGUAGE.get("code"))
+    LANGUAGE.setdefault("code", info.language)
     words = []
     for s in parts:
-        words += [{"start": float(w.start), "end": float(w.end), "word": w.word.strip()} for w in s.words or []]
-        tell(s.end / max(info.duration, 1) * 100, "Listening on the processor (slower)")
+        words += [{"start": float(w.start), "end": float(w.end), "word": w.word.strip(), "p": float(w.probability)} for w in s.words or []]
+        tell(s.end / max(info.duration, 1) * 100, note)
     return words
 
 
@@ -168,34 +177,48 @@ def plain(word):
     return re.sub(r"[^\w']", "", word.lower())
 
 
-def drop_loops(words):
-    """Speech recognition sometimes gets stuck and invents the same phrase again and again. Keep it once."""
+def find_loops(words):
+    """Speech recognition sometimes gets stuck and invents the same phrase again and again.
+    Returns the words with every repeated phrase kept once, and the stretches [start, end] where it was stuck."""
     # the same sentence over and over with other bits in between
-    lines, seen, kept = split(words), {}, []
+    lines, seen, kept, stuck = split(words), {}, [], []
     for line in lines:
         seen.setdefault(" ".join(plain(w["word"]) for w in line), []).append(line[0]["start"])
     for line in lines:
         key, at = " ".join(plain(w["word"]) for w in line), line[0]["start"]
         close = [t for t in seen[key] if abs(t - at) < 45]
-        if len(line) >= 3 and len(close) >= 4 and any(t < at for t in close):
-            continue
+        if len(line) >= 3 and len(close) >= 4:
+            stuck.append([at, line[-1]["end"]])
+            if any(t < at for t in close):
+                continue
         kept += line
-    words = kept
     # the same few words directly after each other
+    words = kept
     keys, out, i = [plain(w["word"]) for w in words], [], 0
     while i < len(words):
         for n in range(1, 13):
             phrase, times = keys[i:i + n], 1
             while len(phrase) == n and keys[i + times * n:i + (times + 1) * n] == phrase:
                 times += 1
-            span = words[min(i + times * n, len(words)) - 1]["end"] - words[i]["start"]
-            if times >= 4 and n >= 3 or times >= 8 and span > 8:      # "no no no no" is real, 8 seconds of it isn't
+            last = words[min(i + times * n, len(words)) - 1]["end"]
+            if times >= 4 and n >= 3 or times >= 8 and last - words[i]["start"] > 8:   # "no no no no" is real, 8 seconds of it isn't
+                stuck.append([words[i]["start"], last])
                 out += words[i:i + n]
                 i += times * n
                 break
         else:
             out.append(words[i])
             i += 1
+    return out, join_spans(stuck, 12)
+
+
+def join_spans(spans, gap):
+    out = []
+    for a, b in sorted(spans):
+        if out and a - out[-1][1] <= gap:
+            out[-1][1] = max(out[-1][1], b)
+        else:
+            out.append([a, b])
     return out
 
 
@@ -220,7 +243,7 @@ def fix_words(words, rules):
 
 def tidy(heard, rules):
     before = heard["words"]
-    words = fix_words(drop_loops(before), rules)
+    words = fix_words(find_loops(before)[0], rules)
     if len(words) < len(before):
         log(f"Removed {len(before) - len(words)} words that speech recognition had repeated by mistake")
     return {**heard, "words": words, "sentences": sentences(words)}
@@ -249,10 +272,102 @@ def sentences(words):
     return out
 
 
+# ------------------------------------------------------------------ checking the transcript
+def second_tries(size):
+    """Other models to use where the first one failed, on the graphics card and then with a separate engine."""
+    other = "medium" if size != "medium" else "large-v3-turbo"
+    backup = "small" if size != "small" else "medium"
+    return [(f"{other} model", lambda wav, note: on_gpu(wav, other, note)),
+            (f"{backup} model, other engine", lambda wav, note: on_cpu(wav, backup, note))]
+
+
+def speech_seconds(audio):
+    """Seconds of real talking in a piece of sound, or None if that can't be measured."""
+    try:
+        from faster_whisper.vad import get_speech_timestamps
+        return sum(p["end"] - p["start"] for p in get_speech_timestamps(audio)) / 16000
+    except Exception as e:
+        log(f"Couldn't check for speech: {str(e)[:120]}")
+        return None
+
+
+def problem(words, talking, seconds):
+    """What is wrong with a transcript of a short piece, or "" when it looks right."""
+    if find_loops(words)[1]:
+        return "it got stuck too"
+    if not words:
+        return "" if talking is not None and talking < 1.5 else "it heard nothing"
+    if len(words) / max(seconds, 1) > 7:
+        return "too many words for the time"
+    if sum(w.get("p", 1) for w in words) / len(words) < 0.35:
+        return "it was guessing"
+    if talking and talking > 6 and len(words) / talking < 0.4:
+        return "it missed most of the speech"
+    return ""
+
+
+def check_words(wav, words, size):
+    """Find where speech recognition got stuck or skipped talking, and listen there again with other models.
+    Returns the repaired words and the stretches that are still unclear."""
+    import numpy as np
+    with wave.open(str(wav)) as w:
+        sound = np.frombuffer(w.readframes(w.getnframes()), np.int16)
+    total = len(sound) / 16000
+
+    def piece(a, b):
+        return sound[int(a * 16000):int(b * 16000)]
+    bad = find_loops(words)[1]
+    edges = [0.0] + [t for w in words for t in (w["start"], w["end"])] + [total]
+    for a, b in zip(edges[::2], edges[1::2]):          # long silences in the transcript: was somebody talking?
+        if b - a > 12 and (speech_seconds(piece(a, b).astype(np.float32) / 32768) or 0) > 4:
+            bad.append([a, b])
+    bad, unclear = join_spans(bad, 3), []
+    if bad:
+        log(f"{len(bad)} part(s) of the transcript look wrong, listening there again")
+    broken = set()
+    for i, (a, b) in enumerate(bad):
+        note = f"Checking unclear speech, part {i + 1} of {len(bad)}"
+        begin, stop = max(0, a - 1.5), min(total, b + 1.5)
+        clip = wav.with_name(f"again{i}.wav")
+        with wave.open(str(clip), "wb") as w:
+            w.setnchannels(1); w.setsampwidth(2); w.setframerate(16000)
+            w.writeframes(piece(begin, stop).tobytes())
+        talking = speech_seconds(piece(a, b).astype(np.float32) / 32768)
+        best = None
+        for name, hear in second_tries(size):
+            if name in broken:
+                continue
+            try:
+                got = hear(clip, note)
+            except Exception as e:                      # not installed, no internet...: don't try it for every part
+                log(f"The {name} can't be used: {str(e)[:160]}")
+                broken.add(name)
+                continue
+            got = [{**w, "start": round(w["start"] + begin, 3), "end": round(w["end"] + begin, 3)} for w in got]
+            got = [w for w in got if a - 0.05 <= (w["start"] + w["end"]) / 2 <= b + 0.05]
+            wrong = problem(got, talking, b - a)
+            log(f"  {core_time(a)} to {core_time(b)}, {name}: {wrong or 'fixed'}")
+            if not wrong:
+                best = got
+                break
+        if best is None:
+            unclear.append([round(a, 2), round(b, 2)])
+        else:
+            words = sorted([w for w in words if not a - 0.05 <= (w["start"] + w["end"]) / 2 <= b + 0.05] + best,
+                           key=lambda w: w["start"])
+        clip.unlink(missing_ok=True)
+    return words, unclear
+
+
+def core_time(t):
+    return f"{int(t) // 3600}:{int(t) // 60 % 60:02}:{int(t) % 60:02}"
+
+
 def listen(video, size, rules=""):
     """Words, sentences, loudness and loud moments; remembered for next time."""
     cache = core.PROJECTS / f"{core.key_of(video)}-{size}.speech2.json"
-    if (saved := core.read_json(cache)):
+    saved = core.read_json(cache)
+    if saved and "unclear" in saved:
         log("Using the saved transcript")
         return tidy(saved, rules)
     tell(0, "Reading the sound")
@@ -264,12 +379,20 @@ def listen(video, size, rules=""):
             return {"words": [], "sentences": [], "loudness": [], "peaks": []}
         shape, peaks = loudness(wav)
         log(f"{len(peaks)} loud moments")
+        if saved:                                      # heard by an earlier version, only needs the check
+            words = saved["words"]
+        else:
+            try:
+                words = on_gpu(wav, size)
+            except Exception as e:
+                log(f"Not using the graphics card: {e}")
+                words = on_cpu(wav, size)
+        unclear = []
         try:
-            words = on_gpu(wav, size)
-        except Exception as e:
-            log(f"Not using the graphics card: {e}")
-            words = on_cpu(wav, size)
-    result = {"words": words, "sentences": [], "loudness": shape, "peaks": peaks}
+            words, unclear = check_words(wav, words, size)
+        except Exception as e:                         # the check must never cost a good transcript
+            log(f"Couldn't check the transcript: {e}")
+    result = {"words": words, "sentences": [], "loudness": shape, "peaks": peaks, "unclear": unclear}
     core.write_json(cache, result)
     return tidy(result, rules)
 
@@ -393,6 +516,10 @@ def find(job):
     if not clips:
         sys.exit("ERROR: there is no speech and nothing loud in this video, so there was nothing to pick.")
     clips.sort(key=lambda c: c["start"])
+    doubt = [c for c in clips if any(a < c["end"] and b > c["start"] for a, b in heard.get("unclear", []))]
+    if doubt:
+        note = (note + " " if note else "") + "Speech was hard to make out, so check the captions of: " + ", ".join(
+            f"{c['title']} ({core_time(c['start'])})" for c in doubt[:6]) + "."
     tell(100, "Making previews")
     key = core.key_of(video)
 

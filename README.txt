@@ -5,6 +5,10 @@ Start
   2. Double-click setup.bat once. It installs or updates everything.
   3. Open My Clipper from your desktop, or with app.bat.
 
+New in 7.3
+  Captions check themselves. Where speech recognition got stuck or skipped talking, the app
+  listens again with a second model, then a third. Parts that stay unclear are listed for you.
+
 New in 7.2
   Captions no longer get stuck repeating one phrase, and never stack on top of each other.
   "Fix misheard words" corrects names and words in captions, for example Chad = chat.
