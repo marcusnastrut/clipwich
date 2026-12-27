@@ -947,6 +947,17 @@ def check(job):
         line("Ollama", False, "not running, it will be started when needed")
 
 
+def post(job):
+    import post as p
+    try:
+        p.suggest(job)
+    except (ValueError, KeyError, TypeError) as e:
+        log(f"Unusable answer: {e}")
+        sys.exit("ERROR: The AI's answer wasn't usable. Try again.")
+    except (OSError, RuntimeError) as e:
+        sys.exit(f"ERROR: The AI couldn't write ideas: {e}")
+
+
 def recheck(job):
     import recheck as r
     r.recheck(job)
@@ -957,7 +968,7 @@ if __name__ == "__main__":
     core.prepare()
     started = time.time()
     task = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
-    {"find": find, "export": export, "facecam": facecam, "check": check, "recheck": recheck}[task["task"]](task)
+    {"find": find, "export": export, "facecam": facecam, "check": check, "recheck": recheck, "post": post}[task["task"]](task)
     if TIMES:
         def spent(t):
             return f"{int(t) // 60} min {int(t) % 60} s" if t >= 60 else f"{t:.0f} s"

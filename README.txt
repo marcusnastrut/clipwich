@@ -5,6 +5,11 @@ Start
   2. Double-click setup.bat once. It installs or updates everything.
   3. Open My Clipper from your desktop, or with app.bat.
 
+New in 7.8
+  Post button on every clip in the Library. The AI suggests titles, a description and hashtags for
+  YouTube Shorts and TikTok, opens the upload page and shows the file. You press Publish yourself.
+  Clips you posted are marked, and you can show only the ones that are left.
+
 New in 7.7
   Faster. Face tracking does less work, and a recheck loads the speech model once for many clips
   and skips clips that were already right. The log ends with how long each step took.

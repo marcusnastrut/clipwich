@@ -3,7 +3,7 @@ import json, mimetypes, os, queue, re, secrets, subprocess, sys, tempfile, threa
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
-import core, groq, recheck
+import core, groq, post, recheck
 from downloads import Queue
 
 core.prepare()
@@ -160,7 +160,7 @@ def show_in_folder(path):
 def library():
     files = sorted(core.CLIPS.rglob("*.mp4"), key=lambda p: -p.stat().st_mtime)[:200]
     checked = recheck.results()
-    return [{"check": checked.get(str(p)), "path": str(p), "name": p.stem, "source": p.parent.name, "size": p.stat().st_size,
+    return [{"posted": post.posted(p), "check": checked.get(str(p)), "path": str(p), "name": p.stem, "source": p.parent.name, "size": p.stat().st_size,
              "thumb": str(p.with_suffix(".jpg")) if p.with_suffix(".jpg").exists() else "",
              "post": p.with_suffix(".txt").read_text(encoding="utf-8") if p.with_suffix(".txt").exists() else p.stem} for p in files]
 
@@ -201,6 +201,32 @@ def do_export(b):
     clipper.add("export", video, clips=clips, facecam=project(video)["facecam"])
 
 
+def own_clip(b):
+    path = Path(b["path"]).resolve()
+    if not path.is_relative_to(core.CLIPS.resolve()) or not path.is_file():
+        raise ValueError("That clip isn't in your library any more.")
+    return path
+
+
+def post_save(b):
+    clip = own_clip(b)
+    if isinstance(b.get("channel"), str) and b["channel"].strip()[:60] != settings["channel"]:
+        change_settings({"channel": b["channel"].strip()[:60]})
+    post.save(clip, b.get("texts"), b.get("streamer"), b.get("posted"))
+
+
+def post_ideas(b):
+    clip = own_clip(b)
+    known = post.details(clip, settings)
+    clipper.add("post", str(clip), title=known["title"], streamer=known["streamer"])
+
+
+def post_open(b):
+    clip = own_clip(b)
+    post.open_page(b["site"])
+    show_in_folder(clip)
+
+
 def do_recheck(b):
     paths = b.get("paths") or []
     if any(not Path(p).resolve().is_relative_to(core.CLIPS.resolve()) or not Path(p).is_file() for p in paths):
@@ -214,6 +240,10 @@ def do_recheck(b):
 
 ACTIONS = {
     "recheck": do_recheck,
+    "post": lambda b: post.details(own_clip(b), settings),
+    "post_save": post_save,
+    "post_ideas": post_ideas,
+    "post_open": post_open,
     "download": lambda b: downloads.add(b["links"], b.get("start", ""), b.get("end", "")),
     "download_cancel": lambda b: downloads.cancel(b["id"]),
     "download_retry": lambda b: downloads.retry(b["id"]),
