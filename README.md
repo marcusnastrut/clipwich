@@ -17,7 +17,7 @@ A free Windows app that turns long streams and videos into short, vertical clips
 
 ## Install (Windows 10 or 11)
 
-1. Download **Clipwich-9.1.zip** from the [Releases](../../releases) page and unzip it into a new folder.
+1. On this page, press the green **Code** button, then **Download ZIP**. Unzip it into a new folder.
 2. Double-click `setup.bat` once. It installs Python, FFmpeg, Deno and Ollama with winget, and downloads the AI model (about 9 GB).
 3. Open **Clipwich** from the desktop, or with `app.bat`.
 
