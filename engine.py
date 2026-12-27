@@ -716,13 +716,27 @@ Style: Cap,Arial,{base // 13},&H00FFFFFF,&H00000000,&H00000000,-1,{3 if s["capti
 Style: Hook,Arial,{base // 18},&H00000000,&H00FFFFFF,&H00FFFFFF,-1,3,12,0,{anchor},80,80,{hook_margin},1
 
 [Events]
-Format: Layer, Start, End, Style, Text"""]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text"""]
 
-    def add(a, b, style, text):
-        lines.append(f"Dialogue: 0,{stamp(a - begin)},{stamp(min(b, end) - begin)},{style},{text}")
+    def add(a, b, style, text, height=0):
+        lines.append(f"Dialogue: 0,{stamp(a - begin)},{stamp(min(b, end) - begin)},{style},,0,0,{height},,{text}")
     if hook:
         add(begin, begin + 4, "Hook", clean(hook))
     mine = [w for w in words if begin - 0.1 <= w["start"] < end] if s["captions"] != "none" else []
+    # everybody has their own place and color, so two people talking at once are two captions
+    room = int(base / 13 * 2.5)
+    second = margin - room if s["position"] == "high" else margin + room
+    others = [COLORS[c] for c in ("cyan", "pink", "green", "orange") if c != s["color"]]
+    # "- Hello" is how speech recognition marks that somebody else talks; it isn't something to read
+    mine = [{**w, "word": t} for w in mine if (t := w["word"].strip().lstrip("-\u2013\u2014").strip())]
+    for person in sorted({w.get("who", 0) for w in mine}):
+        words_of([w for w in mine if w.get("who", 0) == person], end, s, add, second if person else 0,
+                 others[(person - 1) % len(others)] if person else "")
+    return "\n".join(lines) + "\n"
+
+
+def words_of(mine, end, s, add, height, color):
+    """The captions of one person. Anybody but the streamer has colored text, with the spoken word in white."""
     groups = []
     for w in mine:   # up to 3 words, broken at pauses and sentence ends
         g = groups[-1] if groups else None
@@ -731,20 +745,20 @@ Format: Layer, Start, End, Style, Text"""]
         else:
             g.append(w)
     for i, g in enumerate(groups):
-        # never longer than the start of the next caption, or two would be stacked on screen
+        # never longer than the start of their next caption, or two would be stacked on screen
         limit = groups[i + 1][0]["start"] if i + 1 < len(groups) else end
         texts = [clean(w["word"]) for w in g]
         if s["captions"] != "highlight":
-            add(g[0]["start"], min(g[-1]["end"], limit), "Cap", " ".join(texts))
+            add(g[0]["start"], min(g[-1]["end"], limit), "Cap", (f"{{\\c{color}}}" if color else "") + " ".join(texts), height)
             continue
         for n, w in enumerate(g):
             stop = g[n + 1]["start"] if n + 1 < len(g) else max(w["end"], w["start"] + 0.2)
             stop = min(stop, limit)
             if stop <= w["start"]:
                 continue
-            add(w["start"], stop, "Cap", " ".join(
-                f"{{\\c{COLORS[s['color']]}}}{t}{{\\c&H00FFFFFF&}}" if k == n else t for k, t in enumerate(texts)))
-    return "\n".join(lines) + "\n"
+            usual, now = (color, "&H00FFFFFF&") if color else ("&H00FFFFFF&", COLORS[s["color"]])
+            add(w["start"], stop, "Cap", f"{{\\c{usual}}}" + " ".join(
+                f"{{\\c{now}}}{t}{{\\c{usual}}}" if k == n else t for k, t in enumerate(texts)), height)
 
 
 def pick_encoder():
@@ -837,6 +851,13 @@ def render(video, words, clip, out, s, facecam, encoder, size):
             path = follow(video, begin, end, cw, w)
         x = path[0][1] if path else (w - cw) // 2
         graph = f"crop={cw}:{ch}:{x}:(ih-{ch})/2,scale={W}:{H}:flags=lanczos,setsar=1"
+    if s.get("voices", True) and s["captions"] != "none":
+        try:
+            import voices
+            with timed("telling voices apart"):
+                words = voices.label(video, begin, end, words, clip.get("voice"))
+        except Exception as e:                         # captions without separate voices are better than none
+            log(f"Couldn't tell the voices apart: {type(e).__name__} {str(e)[:120]}")
     hook = (clip.get("hook") or clip.get("title", "")) if s["hook"] else ""
     with tempfile.TemporaryDirectory() as tmp:   # ffmpeg runs in here, so no path needs escaping
         tmp = Path(tmp)
@@ -879,6 +900,15 @@ def export(job):
             log("No fixed face cam found, looking for the streamer in each clip.")
     if s["layout"] != "blur":
         Faces()   # fetch the face model once, before several clips need it
+    if words and s.get("voices", True):
+        try:
+            import voices
+            tell(0, "Learning the streamer's voice")
+            with timed("telling voices apart"):
+                voice = voices.host(video, words)
+            clips = [{**c, "voice": voice} for c in clips]
+        except Exception as e:
+            log(f"Couldn't learn the streamer's voice: {type(e).__name__} {str(e)[:120]}")
     encoder = pick_encoder()
     log(f"Exporting with {encoder}" + (" (processor)" if encoder == "libx264" else " (graphics card)"))
     folder = core.CLIPS / safe(video.stem)
@@ -936,6 +966,12 @@ def check(job):
         line("Streamer recognition", bool(eyes.id), "SFace" if eyes.id else "not available, faces are followed by position only")
     except Exception as e:
         line("Streamer recognition", False, e)
+    try:
+        import voices
+        voices.models()
+        line("Telling voices apart", True)
+    except Exception as e:
+        line("Telling voices apart", False, e)
     line("Video encoder", True, pick_encoder())
     log(f"{'OK     ' if groq.key() else 'OFF    '}  Groq backup for captions  {'key saved' if groq.key() else 'optional, add a key in Settings'}")
     try:

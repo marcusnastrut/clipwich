@@ -5,6 +5,10 @@ Start
   2. Double-click setup.bat once. It installs or updates everything.
   3. Open Clipwich from your desktop, or with app.bat.
 
+New in 8.2
+  When several people talk, each gets their own captions, with their own place and color, also when they talk at once.
+  The first export fetches two small models for this (35 MB).
+
 New in 8.1
   New look, with a menu on the side and a sandwich that builds up while Clipwich works.
   Analysis tab: which streamers are worth clipping now, and how your own Shorts and TikToks do.

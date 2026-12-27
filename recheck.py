@@ -31,7 +31,7 @@ def save_recipe(out, video, words, clip, s, facecam):
     RECIPES.mkdir(parents=True, exist_ok=True)
     core.write_json(recipe_file(out), {
         "video": str(video), "start": begin, "end": end, "title": clip.get("title", ""), "hook": clip.get("hook", ""), "type": clip.get("type", "clip"),
-        "style": {k: s[k] for k in STYLE}, "facecam": facecam,
+        "style": {k: s[k] for k in STYLE}, "facecam": facecam, "voice": clip.get("voice"),
         "words": [w for w in words if begin - 0.1 <= w["start"] < end]})
 
 
@@ -293,7 +293,7 @@ def remake(clip, info, words, wav, s, encoder):
             file, begin = source(info, wav, tmp, s)
         w, h, _ = engine.probe(file)
         style = {**s, **info["style"]}
-        new = {"title": info["title"], "hook": info["hook"], "type": info["type"], "start": begin, "end": begin + info["seconds"]}
+        new = {"title": info["title"], "hook": info["hook"], "type": info["type"], "start": begin, "end": begin + info["seconds"], "voice": info.get("voice")}
         moved = [{**x, "start": x["start"] + begin, "end": x["end"] + begin} for x in words]
         facecam = info["facecam"]
         if not info["exact"] and (box := old_facecam(clip, file, begin, style["shape"])):
@@ -347,12 +347,13 @@ def remake(clip, info, words, wav, s, encoder):
 def recheck(job):
     s, every = job["settings"], bool(job.get("every"))
     rules = s.get("fixes", "")
+    mark = rules + " + voices" * bool(s.get("voices", True))
     clips = [Path(p) for p in job.get("paths") or []] or sorted(core.CLIPS.rglob("*.mp4"), key=lambda p: (p.parent.name, p.name))
     if not clips:
         raise SystemExit("ERROR: there are no clips to check yet.")
     known, todo, count = projects(), [], Counter()
     if not every and not job.get("paths"):           # already right, and nothing changed since
-        before = {k: r for k, r in results().items() if r["status"] in ("ok", "fixed") and r.get("rules") == rules}
+        before = {k: r for k, r in results().items() if r["status"] in ("ok", "fixed") and r.get("rules") == mark}
         skip = [c for c in clips if str(c) in before]
         clips = [c for c in clips if str(c) not in before]
         count["ok"] += len(skip)
@@ -416,6 +417,14 @@ def recheck(job):
                 item[3], item[4] = words, sure = hear(wav, s["whisper"], "Checking the language")
             words = item[3] = engine.fix_words(words, rules)
             why = verdict(info["words"], words, rules)
+            if not why and s.get("voices", True) and "voice" not in info and info["style"].get("captions") != "none" and len(words) > 1:
+                try:                                 # made before every person got their own captions
+                    import voices
+                    with engine.timed("telling voices apart"):
+                        if any(w.get("who") for w in voices.label(clip, 0, info["seconds"], words)):
+                            why = "several people shared one caption"
+                except Exception as e:
+                    log(f"Couldn't tell the voices apart: {type(e).__name__} {str(e)[:120]}")
             looped = why == "captions repeated one phrase"
             if not sure and not looped and not every:
                 count["check"] += 1
@@ -424,7 +433,7 @@ def recheck(job):
                 todo.append((item, why or "made again as asked"))
             else:
                 count["ok"] += 1
-                remember(clip, "ok", "Captions look right", rules)
+                remember(clip, "ok", "Captions look right", mark)
         done = 0
         if todo:
             encoder = engine.pick_encoder()
@@ -446,7 +455,7 @@ def recheck(job):
                         info["style"] = {**info["style"], "hook": False}
                 remake(clip, info, words, wav, s, encoder)
                 status = "fixed" if sure else "check"
-                remember(clip, status, f"Fixed: {why}" if sure else f"Made again ({why}), but speech is hard to make out. Watch it before posting.", rules)
+                remember(clip, status, f"Fixed: {why}" if sure else f"Made again ({why}), but speech is hard to make out. Watch it before posting.", mark)
             except (Exception, SystemExit) as e:
                 status = "failed"
                 remember(clip, "failed", f"Not fixed ({why}): {str(e).replace('ERROR: ', '')}")
