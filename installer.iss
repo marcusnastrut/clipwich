@@ -56,6 +56,7 @@ Source: "LICENSE.txt"; DestDir: "{app}"; Flags: ignoreversion
 Name: "{autoprograms}\{#AppName}"; Filename: "{app}\.venv\Scripts\pythonw.exe"; Parameters: "app.py"; WorkingDir: "{app}"; IconFilename: "{app}\icon.ico"
 Name: "{autodesktop}\{#AppName}"; Filename: "{app}\.venv\Scripts\pythonw.exe"; Parameters: "app.py"; WorkingDir: "{app}"; IconFilename: "{app}\icon.ico"; Tasks: desktopicon
 Name: "{autoprograms}\{#AppName} API"; Filename: "{app}\api.bat"; WorkingDir: "{app}"; IconFilename: "{app}\icon.ico"
+Name: "{autoprograms}\Uninstall {#AppName}"; Filename: "{uninstallexe}"
 
 [Run]
 Filename: "{app}\install-tools.bat"; WorkingDir: "{app}"; StatusMsg: "Installing Python, FFmpeg and the AI tools. This can take a while..."; Flags: waituntilterminated
@@ -69,6 +70,13 @@ Type: filesandordirs; Name: "{app}\__pycache__"
 function AppIsReady: Boolean;
 begin
   Result := FileExists(ExpandConstant('{app}\.venv\Scripts\pythonw.exe'));
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+begin
+  if (CurUninstallStep = usPostUninstall) and (not UninstallSilent) then
+    if MsgBox('Also delete My Clipper''s settings and downloaded speech models? This frees disk space.' + #13#10#13#10 + 'Your videos and clips are NOT deleted.', mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES then
+      DelTree(ExpandConstant('{localappdata}\MyClipper'), True, True, True);
 end;
 
 function InitializeSetup: Boolean;
