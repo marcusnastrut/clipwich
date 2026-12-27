@@ -1,0 +1,626 @@
+"""The clipping work. Runs as its own process: python engine.py job.json
+Lines starting with @ are progress messages for the window; everything else is log text."""
+import json, os, re, shutil, subprocess, sys, tempfile, threading, time, urllib.error, urllib.request, wave, zipfile
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+import core
+from core import run
+
+os.environ.setdefault("OPENCV_LOG_LEVEL", "SILENT")
+os.environ.setdefault("OPENCV_FFMPEG_LOGLEVEL", "-8")   # no decoder chatter from face tracking
+OLLAMA = os.getenv("CLIPPER_OLLAMA", "http://127.0.0.1:11434")
+WHISPER_ZIP = "https://github.com/jerryshell/whisper.cpp-windows-vulkan-bin/releases/download/v1.0.0/whisper.cpp-windows-vulkan.zip"
+GGML = {"small": "ggml-small-q5_1.bin", "medium": "ggml-medium-q5_0.bin", "large-v3-turbo": "ggml-large-v3-turbo-q5_0.bin"}
+FACE_MODEL = "https://github.com/opencv/opencv_zoo/raw/main/models/face_detection_yunet/face_detection_yunet_2023mar.onnx"
+SIZES = {"9:16": (1080, 1920), "1:1": (1080, 1080), "16:9": (1920, 1080)}
+COLORS = {"yellow": "&H0000E5FF&", "green": "&H0000FF7F&", "cyan": "&H00FFFF00&", "pink": "&H00B469FF&", "orange": "&H00007FFF&"}
+LOOK_FOR = {
+    "Everything": "funny, emotional, angry and otherwise interesting", "Funny": "funniest (jokes, laughter, absurd moments)",
+    "Angry": "angriest (rants, arguments, rage)", "Emotional": "most emotional", "Exciting": "most exciting, high-energy",
+    "Hot takes": "most surprising or controversial opinion", "Useful": "most useful and informative"}
+
+
+def log(text):
+    print(text, flush=True)
+
+
+def tell(pct, text):
+    print("@" + json.dumps({"pct": round(pct, 1), "text": text}), flush=True)
+
+
+def fetch(url, path, label):
+    """Download a file with progress; a half-finished file is never left under the real name."""
+    part = Path(str(path) + ".part")
+    with urllib.request.urlopen(url, timeout=60) as r, open(part, "wb") as f:
+        total, done, shown = int(r.headers.get("Content-Length") or 0), 0, 0.0
+        while chunk := r.read(1 << 20):
+            f.write(chunk)
+            done += len(chunk)
+            if total and time.time() - shown > 0.4:
+                shown = time.time()
+                tell(done / total * 100, f"{label} (first time only)")
+    part.replace(path)
+
+
+# ------------------------------------------------------------------ sound
+def probe(video):
+    r = run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height:format=duration",
+             "-of", "json", video])
+    data = json.loads(r.stdout or "{}")
+    if not data.get("streams"):
+        sys.exit("ERROR: this file has no video in it, or it is damaged.")
+    s = data["streams"][0]
+    return int(s["width"]), int(s["height"]), float(data.get("format", {}).get("duration") or 0)
+
+
+def loudness(wav):
+    """Loudness of every second, from 0 to 1, and the seconds that stand out."""
+    import numpy as np
+    levels = []
+    with wave.open(str(wav)) as w:
+        while raw := w.readframes(w.getframerate()):
+            x = np.frombuffer(raw, np.int16).astype(np.float32)
+            levels.append(float(20 * np.log10(np.sqrt(np.mean(x * x)) / 32768 + 1e-5)))
+    if not levels:
+        return [], []
+    a = np.array(levels)
+    lo, hi = np.percentile(a, 5), a.max()
+    shape = np.clip((a - lo) / max(hi - lo, 1), 0, 1)
+    # louder than the minute around it, so a stream that is loud all the time still works
+    peaks, last = [], -99
+    if len(a) >= 10:
+        usual = np.array([np.median(a[max(0, i - 30):i + 31]) for i in range(len(a))])
+        jump = a - usual
+        limit = max(4.0, float(np.percentile(jump, 95)))
+        for i in np.flatnonzero(jump >= limit):
+            if i - last > 20:
+                peaks.append(int(i))
+                last = i
+    size = max(1, len(shape) // 480)
+    return [round(float(shape[i:i + size].max()), 3) for i in range(0, len(shape), size)], peaks
+
+
+# ------------------------------------------------------------------ speech to text
+def adopt_old_whisper():
+    """Reuse whisper and its models from an earlier version's folder."""
+    for base in (core.HERE.parent, core.HERE.parent.parent):
+        for old in [*base.glob("*/whisper"), *base.glob("*/*/whisper")]:
+            if old.is_dir() and any(old.rglob("whisper-cli.exe")):
+                log(f"Reusing whisper from {old}")
+                shutil.copytree(old, core.WHISPER, dirs_exist_ok=True)
+                return
+
+
+def whisper_cli():
+    def look():
+        return next((p for n in ("whisper-cli.exe", "whisper-cli") for p in core.WHISPER.rglob(n) if p.is_file()), None)
+    if not look() and core.WINDOWS:
+        adopt_old_whisper()
+        if not look():
+            archive = core.WHISPER / "whisper.zip"
+            fetch(WHISPER_ZIP, archive, "Getting the speech engine")
+            with zipfile.ZipFile(archive) as z:
+                z.extractall(core.WHISPER)
+            archive.unlink()
+    return look()
+
+
+def join_tokens(data):
+    """whisper.cpp gives pieces of words; only a leading space starts a new word."""
+    words = []
+    for seg in data.get("transcription", []):
+        fresh = True
+        for tok in seg.get("tokens", []):
+            raw = tok.get("text", "")
+            text = raw.strip()
+            if text.startswith("[_") or not text:
+                fresh = fresh or raw.startswith(" ")
+                continue
+            begin, end = (tok.get("offsets", {}).get(k, 0) / 1000 for k in ("from", "to"))
+            if fresh or raw.startswith(" ") or not words:
+                words.append({"start": begin, "end": end, "word": text})
+                fresh = False
+            else:
+                words[-1]["word"] += text
+                words[-1]["end"] = end
+    return words
+
+
+def on_gpu(wav, size):
+    cli = whisper_cli()
+    if not cli:
+        raise RuntimeError("the GPU speech engine isn't available here")
+    model = core.WHISPER / GGML[size]
+    if not model.exists() or model.stat().st_size < 10_000_000:
+        fetch(f"https://huggingface.co/ggerganov/whisper.cpp/resolve/main/{GGML[size]}", model, "Getting the speech model")
+    out = wav.with_name("speech")
+    tell(0, "Listening to the video")
+    proc = subprocess.Popen([str(cli), "-m", str(model), "-f", str(wav), "-ojf", "-of", str(out), "-l", "auto",
+                             "-t", str(min(os.cpu_count() or 8, 8)), "-pp"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                            text=True, encoding="utf-8", errors="replace", creationflags=core.NOWIN)
+    tail = []
+    for line in proc.stdout:
+        if m := re.search(r"progress\s*=\s*(\d+)%", line):
+            tell(int(m.group(1)), "Listening to the video")
+        else:
+            tail = (tail + [line.strip()])[-4:]
+    if proc.wait():
+        raise RuntimeError("whisper stopped: " + " / ".join(tail))
+    return join_tokens(json.loads(Path(str(out) + ".json").read_text(encoding="utf-8", errors="replace")))
+
+
+def on_cpu(wav, size):
+    import numpy as np
+    from faster_whisper import BatchedInferencePipeline, WhisperModel
+    tell(0, "Listening on the processor (slower)")
+    with wave.open(str(wav)) as w:
+        audio = np.frombuffer(w.readframes(w.getnframes()), np.int16).astype(np.float32) / 32768
+    model = WhisperModel(size, device="cpu", compute_type="int8", cpu_threads=os.cpu_count() or 8)
+    parts, info = BatchedInferencePipeline(model).transcribe(audio, batch_size=16, word_timestamps=True, vad_filter=True)
+    words = []
+    for s in parts:
+        words += [{"start": float(w.start), "end": float(w.end), "word": w.word.strip()} for w in s.words or []]
+        tell(s.end / max(info.duration, 1) * 100, "Listening on the processor (slower)")
+    return words
+
+
+def sentences(words):
+    out, cur = [], []
+    for w in words:
+        if cur and w["start"] - cur[-1]["end"] > 2:
+            out.append(cur); cur = []
+        cur.append(w)
+        if len(cur) >= 24 or w["word"].endswith((".", "!", "?")):
+            out.append(cur); cur = []
+    if cur:
+        out.append(cur)
+    return [{"start": c[0]["start"], "end": c[-1]["end"], "text": " ".join(w["word"] for w in c)} for c in out]
+
+
+def listen(video, size):
+    """Words, sentences, loudness and loud moments; remembered for next time."""
+    cache = core.PROJECTS / f"{core.key_of(video)}-{size}.speech.json"
+    if (saved := core.read_json(cache)):
+        log("Using the saved transcript")
+        return saved
+    tell(0, "Reading the sound")
+    with tempfile.TemporaryDirectory() as tmp:
+        wav = Path(tmp) / "sound.wav"
+        r = run(["ffmpeg", "-y", "-loglevel", "error", "-i", video, "-vn", "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le", wav])
+        if r.returncode:
+            log("This video has no sound: " + r.stderr[-200:])
+            return {"words": [], "sentences": [], "loudness": [], "peaks": []}
+        shape, peaks = loudness(wav)
+        log(f"{len(peaks)} loud moments")
+        try:
+            words = on_gpu(wav, size)
+        except Exception as e:
+            log(f"Not using the graphics card: {e}")
+            words = on_cpu(wav, size)
+    result = {"words": words, "sentences": sentences(words), "loudness": shape, "peaks": peaks}
+    core.write_json(cache, result)
+    return result
+
+
+# ------------------------------------------------------------------ choosing moments
+def ollama(path, body=None, timeout=1800):
+    data = json.dumps(body).encode() if body is not None else None
+    return urllib.request.urlopen(urllib.request.Request(OLLAMA + path, data, {"Content-Type": "application/json"}), timeout=timeout)
+
+
+def installed_models():
+    with ollama("/api/tags", timeout=5) as r:
+        return [m["name"] for m in json.load(r).get("models", [])]
+
+
+def ready_ollama(model):
+    try:
+        have = installed_models()
+    except OSError:
+        exe = shutil.which("ollama") or Path(os.getenv("LOCALAPPDATA", "")) / "Programs/Ollama/ollama.exe"
+        if not Path(exe).exists():
+            raise RuntimeError("Ollama isn't installed. Run setup.bat again.")
+        tell(0, "Starting the AI")
+        subprocess.Popen([str(exe), "serve"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                         creationflags=core.NOWIN | getattr(subprocess, "DETACHED_PROCESS", 0) if core.WINDOWS else 0)
+        for _ in range(30):
+            time.sleep(1)
+            try:
+                have = installed_models()
+                break
+            except OSError:
+                continue
+        else:
+            raise RuntimeError("Ollama didn't start. Open the Ollama app and try again.")
+    if model not in have and model + ":latest" not in have:
+        with ollama("/api/pull", {"model": model}, 3600) as r:
+            for line in r:
+                d = json.loads(line)
+                if d.get("error"):
+                    raise RuntimeError(d["error"])
+                if d.get("total"):
+                    tell(d.get("completed", 0) / d["total"] * 100, f"Getting the AI model {model} (first time only)")
+
+
+def ask(model, lines, want, length):
+    props = {"start": {"type": "number"}, "end": {"type": "number"},
+             "type": {"type": "string", "enum": ["funny", "emotional", "angry", "interesting"]},
+             "title": {"type": "string"}, "hook": {"type": "string"}, "reason": {"type": "string"}, "score": {"type": "number"}}
+    schema = {"type": "object", "required": ["clips"], "properties": {"clips": {
+        "type": "array", "items": {"type": "object", "required": list(props), "properties": props}}}}
+    prompt = (f"Find up to 8 of the {want} moments in this video transcript, for TikTok, Reels and Shorts. Each must make sense "
+              f"on its own and last {length[0]}-{length[1]} seconds, so it spans several lines. Start on a strong hook and end on a "
+              "finished sentence. [LOUD] marks shouting or laughter, often a good reaction. title = short post title. "
+              "hook = at most 6 punchy words shown on screen. Write title and hook in the transcript's language. "
+              "reason = one short sentence on why people keep watching. score = whole number 0-100, be strict. "
+              "Times are in seconds.\n\n" + "\n".join(lines))
+    body = {"model": model, "messages": [{"role": "user", "content": prompt}], "format": schema, "stream": False,
+            "think": "low" if model.startswith("gpt-oss") else False, "keep_alive": "10m",
+            "options": {"num_ctx": 16384, "temperature": 0.2}}
+    with ollama("/api/chat", body) as r:
+        return json.loads(json.load(r)["message"]["content"])["clips"]
+
+
+def choose(found, heard, duration, length, count):
+    """Snap to sentences, drop overlaps, best first."""
+    lines, peaks, chosen = heard["sentences"], heard["peaks"], []
+    for c in found:
+        if any(c["start"] - 3 <= p <= c["end"] + 3 for p in peaks):
+            c["score"] = min(100, c["score"] + 8)
+    for c in sorted(found, key=lambda c: -c["score"]):
+        begin = max(float(c["start"]), 0)
+        begin = min((s["start"] for s in lines if abs(s["start"] - begin) < 3), key=lambda x: abs(x - begin), default=begin)
+        end = min(max(float(c["end"]), begin + length[0]), begin + length[1])
+        end = next((s["end"] for s in lines if s["start"] < end < s["end"] and s["end"] - end < 5), end) + 0.25
+        end = min(end, duration)
+        if end - begin < 3:
+            continue
+        if any(min(end, o["end"]) - max(begin, o["start"]) > 0.3 * min(end - begin, o["end"] - o["start"]) for o in chosen):
+            continue
+        chosen.append({**c, "start": round(begin, 2), "end": round(end, 2), "score": int(c["score"])})
+    if count:
+        return chosen[:count]
+    return ([c for c in chosen if c["score"] >= 60] or chosen[:5])[:40]
+
+
+def find(job):
+    video, s = Path(job["video"]), job["settings"]
+    duration = probe(video)[2]
+    heard = listen(video, s["whisper"])
+    length = tuple(int(n) for n in s["length"].split("-"))
+    want = s["custom"].strip() or LOOK_FOR.get(s["look_for"], LOOK_FOR["Everything"])
+    found, note = [], ""
+    if heard["sentences"]:
+        try:
+            ready_ollama(s["model"])
+            blocks = {}
+            for line in heard["sentences"]:
+                loud = " [LOUD]" if any(line["start"] - 1 <= p <= line["end"] + 1 for p in heard["peaks"]) else ""
+                blocks.setdefault(int(line["start"] // 900), []).append(f"[{line['start']:.0f}-{line['end']:.0f}] {line['text']}{loud}")
+            for i, lines in enumerate(blocks.values()):
+                tell(i / len(blocks) * 100, f"Choosing moments, part {i + 1} of {len(blocks)}")
+                try:
+                    got = ask(s["model"], lines, want, length)
+                except (ValueError, KeyError) as e:   # one bad answer shouldn't lose the rest
+                    log(f"Part {i + 1} gave no usable answer: {e}")
+                    continue
+                top = max((c["score"] for c in got), default=0)
+                scale = 100 if top <= 1 else 10 if top <= 10 else 1
+                found += [{**c, "score": c["score"] * scale} for c in got]
+                log(f"Part {i + 1}: {len(got)} suggestions")
+        except (OSError, RuntimeError) as e:
+            log(f"AI problem: {e}")
+            note = f"The AI wasn't available, so these are just the loudest moments. ({e})"
+    if not found:
+        note = note or "No clear moments in the speech, so these are the loudest ones."
+        found = [{"start": max(0, p - length[0] * 0.6), "end": p + length[0] * 0.4, "type": "interesting", "title": "Loud moment",
+                  "hook": "Wait for it", "reason": "The sound jumps here, often a reaction.", "score": 60} for p in heard["peaks"]]
+    clips = choose(found, heard, duration, length, int(s["count"]))
+    if not clips:
+        sys.exit("ERROR: there is no speech and nothing loud in this video, so there was nothing to pick.")
+    clips.sort(key=lambda c: c["start"])
+    tell(100, "Making previews")
+    key = core.key_of(video)
+
+    def thumb(item):
+        i, c = item
+        path = core.PROJECTS / f"{key}-{i}-{int(c['start'])}.jpg"
+        run(["ffmpeg", "-y", "-loglevel", "error", "-ss", c["start"] + 2, "-i", video, "-frames:v", "1", "-vf", "scale=240:-2", path])
+        c["thumb"] = str(path) if path.exists() else ""
+        c["text"] = " ".join(x["text"] for x in heard["sentences"] if c["start"] - 0.5 <= x["start"] < c["end"])
+    with ThreadPoolExecutor(4) as pool:
+        list(pool.map(thumb, enumerate(clips)))
+    old = core.read_json(core.project_file(video), {})
+    core.write_json(core.project_file(video), {"video": str(video), "duration": duration, "loudness": heard["loudness"],
+                                               "moments": clips, "facecam": old.get("facecam"), "note": note, "rev": time.time()})
+    log(f"Found {len(clips)} moments")
+
+
+# ------------------------------------------------------------------ faces
+class Faces:
+    """YuNet when it can be fetched (it also finds turned and small faces), otherwise OpenCV's older detector."""
+    def __init__(self):
+        import cv2
+        self.cv2, self.net, self.old = cv2, None, None
+        path = core.DATA / "yunet.onnx"
+        try:
+            if not path.exists():
+                fetch(FACE_MODEL, path, "Getting the face model")
+            self.net = cv2.FaceDetectorYN.create(str(path), "", (640, 360), 0.7)
+        except Exception as e:
+            log(f"Using the basic face detector: {str(e)[:120]}")
+            if hasattr(cv2, "CascadeClassifier"):
+                old = cv2.CascadeClassifier(cv2.data.haarcascades + "haarcascade_frontalface_default.xml")
+                self.old = None if old.empty() else old
+
+    def __call__(self, frame):
+        """Faces as (x, y, w, h) fractions of the frame."""
+        H, W = frame.shape[:2]
+        size = (640, max(2, int(640 * H / W)))
+        small = self.cv2.resize(frame, size)
+        found = []
+        if self.net:
+            self.net.setInputSize(size)
+            _, rows = self.net.detect(small)
+            found = [r[:4] for r in rows] if rows is not None else []
+        elif self.old:
+            found = self.old.detectMultiScale(self.cv2.cvtColor(small, self.cv2.COLOR_BGR2GRAY), 1.15, 5, minSize=(30, 30))
+        return [(float(x) / size[0], float(y) / size[1], float(w) / size[0], float(h) / size[1]) for x, y, w, h in found]
+
+
+def follow(video, begin, end, crop, width):
+    """Smooth crop positions [(seconds, x)] that keep the biggest face in view."""
+    import cv2
+    faces, cap, raw = Faces(), cv2.VideoCapture(str(video)), []
+    fps = cap.get(cv2.CAP_PROP_FPS) or 30
+    step = max(1, round(fps / 3))
+    cap.set(cv2.CAP_PROP_POS_MSEC, begin * 1000)
+    for n in range(int((end - begin) * fps)):
+        if not cap.grab():
+            break
+        if n % step == 0:
+            ok, frame = cap.retrieve()
+            seen = faces(frame) if ok else []
+            if seen:
+                x, _, w, _ = max(seen, key=lambda f: f[2] * f[3])
+                raw.append((n / fps, x + w / 2))
+    cap.release()
+    return smooth(raw, end - begin, crop, width)
+
+
+def smooth(raw, seconds, crop, width):
+    if not raw:
+        return []
+    points, at = [], None
+    for i, (t, _) in enumerate(raw):
+        near = sorted(c for _, c in raw[max(0, i - 2):i + 3])       # ignore a single wrong detection
+        goal = min(max(near[len(near) // 2] * width - crop / 2, 0), width - crop)
+        if at is None:
+            at = goal
+        elif abs(goal - at) > crop * 0.08:                           # stay still for small movements
+            at += (goal - at) * 0.35
+        points.append((t, at))
+    path, k = [], 0
+    for n in range(int(seconds * 30)):                               # one position per frame, so it glides
+        t = n / 30
+        while k + 1 < len(points) and points[k + 1][0] <= t:
+            k += 1
+        t0, x0 = points[k]
+        t1, x1 = points[min(k + 1, len(points) - 1)]
+        x = x0 if t1 <= t0 or t <= t0 else x0 + (x1 - x0) * min((t - t0) / (t1 - t0), 1)
+        if not path or int(x) != path[-1][1]:
+            path.append((round(t, 3), int(x)))
+    return path
+
+
+def find_facecam(video):
+    """A small face that stays in the same corner is a face cam. Returns [x, y, w, h] fractions or None."""
+    import cv2
+    faces, cap, hits = Faces(), cv2.VideoCapture(str(video)), []
+    seconds = cap.get(cv2.CAP_PROP_FRAME_COUNT) / max(cap.get(cv2.CAP_PROP_FPS), 1)
+    for i in range(12):
+        cap.set(cv2.CAP_PROP_POS_MSEC, seconds * (0.04 + i * 0.08) * 1000)
+        ok, frame = cap.read()
+        if ok:
+            hits += [f for f in faces(frame) if f[2] < 0.25]
+    cap.release()
+    def near(a, b):
+        return abs(a[0] - b[0]) < 0.06 and abs(a[1] - b[1]) < 0.08
+    if not hits:
+        return None
+    best = max(hits, key=lambda a: sum(near(a, b) for b in hits))
+    group = [b for b in hits if near(best, b)]
+    if len(group) < 4:
+        return None
+    x, y, w, h = (sorted(g[i] for g in group)[len(group) // 2] for i in range(4))
+    left, top = max(0, x - w * 0.9), max(0, y - h * 0.6)
+    return [round(v, 4) for v in (left, top, min(w * 2.8, 1 - left), min(h * 2.4, 1 - top))]
+
+
+# ------------------------------------------------------------------ export
+def stamp(t):
+    cs = int(round(max(t, 0) * 100))
+    return f"{cs // 360000}:{cs // 6000 % 60:02}:{cs // 100 % 60:02}.{cs % 100:02}"
+
+
+def clean(text):
+    return re.sub(r"\s+", " ", text.replace("{", "(").replace("}", ")").replace("\\", "/")).strip()
+
+
+def captions(words, begin, end, size, s, hook):
+    W, H = size
+    base = W if W < H else H
+    margin = int(H * {"low": 0.22, "middle": 0.45, "high": 0.68}[s["position"]])
+    lines = [f"""[Script Info]
+ScriptType: v4.00+
+PlayResX: {W}
+PlayResY: {H}
+WrapStyle: 0
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, OutlineColour, BackColour, Bold, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Cap,Arial,{base // 13},&H00FFFFFF,&H00000000,&H00000000,-1,{3 if s["captions"] == "box" else 1},6,0,2,60,60,{margin},1
+Style: Hook,Arial,{base // 18},&H00000000,&H00FFFFFF,&H00FFFFFF,-1,3,12,0,8,80,80,{int(H * 0.07)},1
+
+[Events]
+Format: Layer, Start, End, Style, Text"""]
+
+    def add(a, b, style, text):
+        lines.append(f"Dialogue: 0,{stamp(a - begin)},{stamp(min(b, end) - begin)},{style},{text}")
+    if hook:
+        add(begin, begin + 4, "Hook", clean(hook))
+    mine = [w for w in words if begin - 0.1 <= w["start"] < end] if s["captions"] != "none" else []
+    groups = []
+    for w in mine:   # up to 3 words, broken at pauses and sentence ends
+        g = groups[-1] if groups else None
+        if not g or len(g) == 3 or w["start"] - g[-1]["end"] > 0.7 or g[-1]["word"].endswith((".", "!", "?")):
+            groups.append([w])
+        else:
+            g.append(w)
+    for g in groups:
+        texts = [clean(w["word"]) for w in g]
+        if s["captions"] != "highlight":
+            add(g[0]["start"], g[-1]["end"], "Cap", " ".join(texts))
+            continue
+        for n, w in enumerate(g):
+            stop = g[n + 1]["start"] if n + 1 < len(g) else max(w["end"], w["start"] + 0.2)
+            add(w["start"], stop, "Cap", " ".join(
+                f"{{\\c{COLORS[s['color']]}}}{t}{{\\c&H00FFFFFF&}}" if k == n else t for k, t in enumerate(texts)))
+    return "\n".join(lines) + "\n"
+
+
+def pick_encoder():
+    for name in ("h264_amf", "h264_nvenc", "h264_qsv"):   # try it for real: being listed doesn't mean it works
+        if run(["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", "color=s=640x360:d=0.2", "-c:v", name, "-f", "null", "-"]).returncode == 0:
+            return name
+    return "libx264"
+
+
+QUALITY = {"h264_amf": ["-quality", "quality", "-rc", "cqp", "-qp_i", "18", "-qp_p", "20"],
+           "h264_nvenc": ["-cq", "19", "-preset", "p5"], "h264_qsv": ["-global_quality", "19"],
+           "libx264": ["-crf", "18", "-preset", "medium"]}
+
+
+def render(video, words, clip, out, s, facecam, encoder, size):
+    begin, end = float(clip["start"]), float(clip["end"])
+    (W, H), (w, h) = SIZES[s["shape"]], size
+    cover = "scale={0}:{1}:force_original_aspect_ratio=increase:flags=lanczos,crop={0}:{1},setsar=1"
+    path = []
+    if s["layout"] == "facecam" and facecam:
+        x, y, fw, fh = facecam
+        top = int(H * 0.4) // 2 * 2
+        graph = (f"split[a][b];[a]crop=iw*{fw}:ih*{fh}:iw*{x}:ih*{y},{cover.format(W, top)}[top];"
+                 f"[b]{cover.format(W, H - top)}[low];[top][low]vstack")
+    elif s["layout"] == "blur":
+        graph = (f"split[a][b];[a]{cover.format(W // 4, H // 4)},boxblur=10:2,scale={W}:{H}[bg];"
+                 f"[b]scale={W}:{H}:force_original_aspect_ratio=decrease:flags=lanczos,setsar=1[fg];"
+                 "[bg][fg]overlay=(W-w)/2:(H-h)/2")
+    else:
+        wide = w / h > W / H
+        cw, ch = (int(h * W / H), h) if wide else (w, int(w * H / W))
+        cw, ch = cw // 2 * 2, ch // 2 * 2
+        path = follow(video, begin, end, cw, w) if wide else []
+        x = path[0][1] if path else (w - cw) // 2
+        graph = f"crop={cw}:{ch}:{x}:(ih-{ch})/2,scale={W}:{H}:flags=lanczos,setsar=1"
+    hook = (clip.get("hook") or clip.get("title", "")) if s["hook"] else ""
+    with tempfile.TemporaryDirectory() as tmp:   # ffmpeg runs in here, so no path needs escaping
+        tmp = Path(tmp)
+        (tmp / "subs.ass").write_text(captions(words, begin, end, (W, H), s, hook), encoding="utf-8")
+        full = graph
+        if len(path) > 1:
+            (tmp / "moves.txt").write_text("".join(f"{t} crop x {x};\n" for t, x in path), encoding="utf-8")
+            full = "sendcmd=f=moves.txt," + graph
+        length = end - begin
+        r = run(["ffmpeg", "-y", "-loglevel", "error", "-ss", begin, "-i", video.resolve(), "-t", length,
+                 "-vf", full + ",ass=subs.ass", "-af", f"loudnorm=I=-14:TP=-1.5,afade=t=out:st={max(length - 0.3, 0)}:d=0.3",
+                 "-ar", "48000", "-c:v", encoder, *QUALITY[encoder], "-pix_fmt", "yuv420p", "-movflags", "+faststart",
+                 "-c:a", "aac", "-b:a", "192k", out.resolve()], cwd=tmp)
+    if r.returncode:
+        out.unlink(missing_ok=True)
+        raise RuntimeError(" ".join(core.clean_lines(r.stderr))[-300:] or "ffmpeg stopped without saying why")
+    run(["ffmpeg", "-y", "-loglevel", "error", "-ss", "1", "-i", out, "-frames:v", "1", "-q:v", "3", out.with_suffix(".jpg")])
+    out.with_suffix(".txt").write_text(f"{clip.get('title', '')}\n\n#{clip.get('type', 'clip')} #shorts #clips\n", encoding="utf-8")
+
+
+def safe(text, limit=60):
+    return re.sub(r"\s+", " ", re.sub(r'[<>:"/\\|?*\x00-\x1f#%&{}]', "", text)).strip(" .")[:limit].strip(" .") or "clip"
+
+
+def export(job):
+    video, s, clips = Path(job["video"]), job["settings"], job["clips"]
+    w, h, _ = probe(video)
+    if min(w, h) < 1080:
+        log(f"The video is only {w}x{h}, so clips will look soft.")
+    words = listen(video, s["whisper"])["words"] if s["captions"] != "none" else []
+    facecam = job.get("facecam")
+    if s["layout"] == "facecam" and not facecam:
+        tell(0, "Looking for the face cam")
+        facecam = find_facecam(video)
+        if not facecam:
+            log("No face cam found, following the face instead.")
+    if s["layout"] != "blur":
+        Faces()   # fetch the face model once, before several clips need it
+    encoder = pick_encoder()
+    log(f"Exporting with {encoder}" + (" (processor)" if encoder == "libx264" else " (graphics card)"))
+    folder = core.CLIPS / safe(video.stem)
+    folder.mkdir(parents=True, exist_ok=True)
+    tell(0, f"Exporting {len(clips)} clip{'s' * (len(clips) > 1)}")
+    done, failed, lock = 0, 0, threading.Lock()
+
+    def one(clip):
+        nonlocal done, failed
+        out = folder / f"{safe(clip.get('title', 'clip'))} {int(clip['start'])}s.mp4"
+        try:
+            render(video, words, clip, out, s, facecam, encoder, (w, h))
+            log(f"Saved {out.name}")
+        except Exception as e:
+            failed += 1
+            log(f"Could not export {out.name}: {e}")
+        with lock:
+            done += 1
+            tell(done / len(clips) * 100, f"Exported {done} of {len(clips)}")
+    with ThreadPoolExecutor(2 if encoder == "libx264" else 3) as pool:
+        list(pool.map(one, clips))
+    if failed:
+        sys.exit(f"ERROR: {failed} of {len(clips)} clips couldn't be exported. The log says why.")
+
+
+def facecam(job):
+    tell(0, "Looking for the face cam")
+    box = find_facecam(Path(job["video"]))
+    if not box:
+        sys.exit("ERROR: no face cam found. Draw the box yourself instead.")
+    print("@" + json.dumps({"facecam": box}), flush=True)
+
+
+def check(job):
+    def line(name, ok, detail=""):
+        log(f"{'OK     ' if ok else 'PROBLEM'}  {name}  {detail}")
+    for name, tool in (("FFmpeg", "ffmpeg"), ("FFprobe", "ffprobe"), ("Deno, for YouTube", "deno")):
+        line(name, bool(shutil.which(tool)), shutil.which(tool) or "missing, run setup.bat")
+    r = run([core.PYTHON, "-m", "yt_dlp", "--version"])
+    line("Downloader", r.returncode == 0, r.stdout.strip() or "missing, run setup.bat")
+    try:
+        cli = whisper_cli()
+        line("Speech on the graphics card", bool(cli), cli or "not available, the processor will be used")
+    except Exception as e:
+        line("Speech on the graphics card", False, e)
+    try:
+        faces = Faces()
+        line("Face tracking", bool(faces.net or faces.old), "YuNet" if faces.net else "basic detector" if faces.old else "no detector")
+    except Exception as e:
+        line("Face tracking", False, e)
+    line("Video encoder", True, pick_encoder())
+    try:
+        model = job["settings"]["model"]
+        have = installed_models()
+        line("Ollama", True)
+        line(f"AI model {model}", model in have, "" if model in have else "will be fetched the first time you find moments")
+    except OSError:
+        line("Ollama", False, "not running, it will be started when needed")
+
+
+if __name__ == "__main__":
+    core.prepare()
+    task = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+    {"find": find, "export": export, "facecam": facecam, "check": check}[task["task"]](task)
