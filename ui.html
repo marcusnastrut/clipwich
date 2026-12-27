@@ -76,6 +76,9 @@ dialog{background:var(--base);color:var(--text);border:1px solid var(--line);bor
 #shot{position:relative;cursor:crosshair;user-select:none;touch-action:none;margin:12px 0}#shot img{display:block;max-width:86vw;max-height:66vh}
 #box{position:absolute;border:3px solid var(--mark);box-shadow:0 0 0 9999px #0008;pointer-events:none}#shot{overflow:hidden}
 #play video{max-height:78vh;width:auto;max-width:86vw;aspect-ratio:auto}
+#version{position:fixed;right:10px;bottom:5px;font-size:12px;color:var(--soft);pointer-events:none;z-index:5}
+.recheck{display:grid;gap:10px;background:var(--panel);border-radius:6px;padding:14px 16px;margin-top:14px}.recheck label{display:flex;gap:8px;align-items:center}
+.st{font-size:13px;margin:4px 0}.st.ok{color:#8fd6a0}.st.fixed{color:#8fd6a0}.st.check{color:var(--mark)}.st.failed{color:var(--bad)}
 #toast{position:fixed;bottom:24px;left:50%;transform:translateX(-50%);background:var(--text);color:#1b1d20;padding:10px 18px;border-radius:6px;max-width:80vw;z-index:9}
 @media(max-width:980px){.bench{grid-template-columns:1fr}.findbar{grid-template-columns:1fr 1fr}#list{max-height:none}}
 </style></head><body>
@@ -128,11 +131,13 @@ dialog{background:var(--base);color:var(--text);border:1px solid var(--line);bor
       <label class="field"><span>Text on screen</span><span class="row" style="height:36px"><input type="checkbox" data-set="hook"> Show at start</span></label>
       <label class="field"><span>Fix misheard words</span><input type="text" data-set="fixes" placeholder="Chad = chat, Jinxy = Jynxzi" title="wrong = right, separated by commas"></label>
       <div class="field"><span>Face cam</span><button id="cam">Mark face cam</button></div>
+      <label class="field"><span>AI face tracking</span><span class="row" style="height:36px"><input type="checkbox" data-set="track"> Follow it when it moves</span></label>
     </div>
     <div class="row foot"><button class="go" id="export" style="font-size:16px;padding:10px 22px">Export clips</button><span class="hint" id="footnote"></span></div>
   </div>
 </section>
-<section id="library" hidden><div class="row"><h1>Library</h1><button class="push" id="clipfolder">Open clips folder</button></div><p class="hint" id="noclips">Exported clips show up here, ready to post.</p><div id="grid"></div></section>
+<section id="library" hidden><div class="row"><h1>Library</h1><button class="push" id="clipfolder">Open clips folder</button></div><div class="recheck" id="recheckbox"><div class="row"><button class="go" id="recheck">Recheck all captions</button><label><input type="checkbox" id="every"> Make every clip again, even if its words are right</label><button class="quiet push" id="oldclips">Open replaced clips</button></div>
+  <p class="hint">Listens to every finished clip again and makes the ones with wrong captions again. Missing streams are fetched again, only the seconds that are needed. The old versions are kept.</p><p id="recheckresult" role="status" hidden></p></div><p class="hint" id="noclips">Exported clips show up here, ready to post.</p><div id="grid"></div></section>
 <section id="settings" hidden><h1>Settings</h1>
   <div class="set"><h2>Downloads</h2>
     <label class="field"><span>Pieces fetched at the same time</span><select data-set="connections"><option>8</option><option>16</option><option>32</option></select></label><p class="hint">More pieces can be faster. If a site starts refusing downloads, choose 8.</p>
@@ -150,6 +155,7 @@ dialog{background:var(--base);color:var(--text);border:1px solid var(--line);bor
 </section></main>
 <dialog id="camdlg"><h2>Mark the face cam</h2><p class="hint">Drag a box around the streamer. It goes on top of each clip.</p><div id="shot"><img draggable="false" alt="Picture from the video"><div id="box" hidden></div></div><div class="row"><button class="go" id="camsave" disabled>Use this box</button><button id="camauto">Find it for me</button><button class="quiet push" id="camclose">Close</button></div></dialog>
 <dialog id="play"><video controls></video><div class="row" style="margin-top:12px"><button class="push" onclick="this.closest('dialog').close()">Close</button></div></dialog>
+<div id="version"></div>
 <div id="toast" role="status" hidden></div>
 <script>
 const T="__TOKEN__",$=id=>document.getElementById(id),all=(q,r=document)=>[...r.querySelectorAll(q)];
@@ -246,10 +252,10 @@ $("camsave").onclick=async()=>{await act("facecam",{box});P.facecam=box;$("cam")
 $("camauto").onclick=async()=>{await act("facecam_auto");$("camdlg").close();poll()};
 
 /* library */
-async function loadLibrary(){const L=await act("library");$("noclips").hidden=L.length>0;$("grid").textContent="";for(const c of L){const d=el("div","c"),b=el("button","pic"),i=el("img");i.alt="Play "+c.name;i.loading="lazy";if(c.thumb)i.src=media(c.thumb);b.append(i);
-  b.onclick=()=>{const v=$("play").querySelector("video");v.src=media(c.path);$("play").showModal();v.play().catch(()=>{})};const r=el("div","row"),s=el("button","quiet","Show in folder"),p=el("button","quiet","Copy post text");s.onclick=()=>act("show",{path:c.path});p.onclick=()=>navigator.clipboard.writeText(c.post.trim()).then(()=>toast("Title and hashtags copied"),()=>toast("Couldn't copy. The text is in the .txt file next to the clip."));
-  r.append(p,s);d.append(b,el("div","ti",c.name),el("div","hint",size(c.size)),r);$("grid").append(d)}}
-$("play").onclose=()=>$("play").querySelector("video").pause();$("clipfolder").onclick=()=>act("folder",{which:"clips"});
+async function loadLibrary(){const L=await act("library");$("noclips").hidden=L.length>0;$("recheckbox").hidden=!L.length;$("grid").textContent="";for(const c of L){const d=el("div","c"),b=el("button","pic"),i=el("img");i.alt="Play "+c.name;i.loading="lazy";if(c.thumb)i.src=media(c.thumb)+"&v="+c.size;b.append(i);
+  b.onclick=()=>{const v=$("play").querySelector("video");v.src=media(c.path)+"&v="+c.size;$("play").showModal();v.play().catch(()=>{})};const r=el("div","row"),s=el("button","quiet","Show in folder"),p=el("button","quiet","Copy post text");s.onclick=()=>act("show",{path:c.path});p.onclick=()=>navigator.clipboard.writeText(c.post.trim()).then(()=>toast("Title and hashtags copied"),()=>toast("Couldn't copy. The text is in the .txt file next to the clip."));
+  const f=el("button","quiet","Redo captions");f.onclick=()=>act("recheck",{paths:[c.path],every:true}).then(()=>{toast("Making this clip again.");poll()});r.append(p,s,f);d.append(b,el("div","ti",c.name),el("div","hint",size(c.size)));if(c.check)d.append(el("div","st "+c.check.status,c.check.why));d.append(r);$("grid").append(d)}}
+$("play").onclose=()=>$("play").querySelector("video").pause();$("recheck").onclick=()=>act("recheck",{every:$("every").checked}).then(poll);$("oldclips").onclick=()=>act("folder",{which:"old"});$("clipfolder").onclick=()=>act("folder",{which:"clips"});
 $("update").onclick=()=>act("update").then(poll);$("check").onclick=()=>act("check").then(poll);
 
 /* keep up with the app */
@@ -257,11 +263,12 @@ let polling=false,lost=0;
 async function poll(){if(polling)return;polling=true;try{const first=!S,r=await fetch("/state",{headers:{"X-Token":T}});if(!r.ok)throw 1;S=await r.json();lost=0;if(first)fill();showDownloads();
   const j=S.job;$("work").hidden=!j.running&&!S.queued;$("worktext").textContent=j.text+(S.queued?` (${S.queued} more waiting)`:"");$("workbar").style.width=j.pct+"%";
   $("joberr").hidden=!j.error||j.kind==="check";$("joberr").textContent=j.error;if(j.log.length){const L=$("log"),t=j.log.join("\n");if(L.textContent!==t){L.textContent=t;L.scrollTop=1e9}}
-  const A=S.about;$("support").hidden=$("supportbtn").hidden=!A.donate;$("abouttext").textContent=(A.by?A.name+" by "+A.by+". ":A.name+". ")+(A.license?A.license+" ":"")+(A.donate?"If it saves you time, you can support it with a donation. You never have to.":"");
+  const A=S.about;$("support").hidden=$("supportbtn").hidden=!A.donate;$("version").textContent="Version "+A.version;$("recheck").disabled=j.running&&j.kind==="recheck";if(j.summary){$("recheckresult").hidden=false;$("recheckresult").textContent=j.summary}
+  $("abouttext").textContent="Version "+A.version+". "+(A.by?A.name+" by "+A.by+". ":A.name+". ")+(A.license?A.license+" ":"")+(A.donate?"If it saves you time, you can support it with a donation. You never have to.":"");
   $("groqtext").textContent=S.groq?"On":"Off";$("groqoff").hidden=!S.groq;$("groqkey").placeholder=S.groq?"Saved. Paste a new one to replace it":"gsk_…";
   $("update").disabled=S.update.running;$("updatetext").textContent=S.update.text;
   if(S.rev!==rev){rev=S.rev;await loadProject()}
-  if(wasRunning&&!j.running){if(j.error)toast(j.error);else if(j.text!=="Cancelled"){if(j.kind==="export"){toast("Clips exported. They're in your Library.");if(tab==="library")loadLibrary()}if(j.kind==="facecam"){await onTop();toast("Face cam found. It goes on top of your clips.")}}}
+  if(wasRunning&&!j.running){if(j.error)toast(j.error);else if(j.text!=="Cancelled"){if(j.kind==="export"){toast("Clips exported. They're in your Library.");if(tab==="library")loadLibrary()}if(j.kind==="recheck"){toast(j.summary||"Clips checked.");if(tab==="library")loadLibrary()}if(j.kind==="facecam"){await onTop();toast("Face cam found. It goes on top of your clips.")}}}
   wasRunning=j.running;updateFoot()}catch(e){if(++lost===4)toast("My Clipper has stopped. Close this window and open it again.")}finally{polling=false}}
 addEventListener("beforeunload",e=>{if(S&&(S.job.running||S.downloads.some(d=>LIVE.includes(d.status))))e.preventDefault()});
 addEventListener("pagehide",()=>navigator.sendBeacon("/do/bye?t="+T));

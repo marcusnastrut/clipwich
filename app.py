@@ -3,7 +3,7 @@ import json, mimetypes, os, queue, re, secrets, subprocess, sys, tempfile, threa
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
-import core, groq
+import core, groq, recheck
 from downloads import Queue
 
 core.prepare()
@@ -159,7 +159,8 @@ def show_in_folder(path):
 
 def library():
     files = sorted(core.CLIPS.rglob("*.mp4"), key=lambda p: -p.stat().st_mtime)[:200]
-    return [{"path": str(p), "name": p.stem, "source": p.parent.name, "size": p.stat().st_size,
+    checked = recheck.results()
+    return [{"check": checked.get(str(p)), "path": str(p), "name": p.stem, "source": p.parent.name, "size": p.stat().st_size,
              "thumb": str(p.with_suffix(".jpg")) if p.with_suffix(".jpg").exists() else "",
              "post": p.with_suffix(".txt").read_text(encoding="utf-8") if p.with_suffix(".txt").exists() else p.stem} for p in files]
 
@@ -200,7 +201,19 @@ def do_export(b):
     clipper.add("export", video, clips=clips, facecam=project(video)["facecam"])
 
 
+def do_recheck(b):
+    paths = b.get("paths") or []
+    if any(not Path(p).resolve().is_relative_to(core.CLIPS.resolve()) or not Path(p).is_file() for p in paths):
+        raise ValueError("That clip isn't in your library any more.")
+    if clipper.state["kind"] == "recheck" and clipper.busy():
+        raise ValueError("Clips are already being checked.")
+    if not paths and not any(core.CLIPS.rglob("*.mp4")):
+        raise ValueError("There are no clips to check yet.")
+    clipper.add("recheck", paths=paths, every=bool(b.get("every")))
+
+
 ACTIONS = {
+    "recheck": do_recheck,
     "download": lambda b: downloads.add(b["links"], b.get("start", ""), b.get("end", "")),
     "download_cancel": lambda b: downloads.cancel(b["id"]),
     "download_retry": lambda b: downloads.retry(b["id"]),
@@ -220,7 +233,7 @@ ACTIONS = {
     "groq_page": lambda b: bool(webbrowser.open(groq.KEYS_PAGE)),
     "library": lambda b: library(),
     "show": lambda b: show_in_folder(b["path"]) if allowed(b["path"]) else None,
-    "folder": lambda b: show_in_folder({"clips": core.CLIPS, "downloads": core.DOWNLOADS}[b["which"]]),
+    "folder": lambda b: show_in_folder({"clips": core.CLIPS, "downloads": core.DOWNLOADS, "old": recheck.OLD if recheck.OLD.exists() else core.VIDEOS}[b["which"]]),
     "update": lambda b: update_downloader(True),
     "check": lambda b: clipper.add("check"),
     "donate": lambda b: webbrowser.open(core.about()["donate"]) if core.about()["donate"] else None,   # the page comes from about.json, never from the window
@@ -263,7 +276,7 @@ class Handler(BaseHTTPRequestHandler):
                 last_seen = time.time()
                 return self.json({"downloads": downloads.items, "job": clipper.state, "queued": clipper.jobs.qsize(), "rev": clipper.rev,
                                   "video": clipper.current, "settings": settings, "groq": bool(groq.key()), "update": update,
-                                  "about": {**core.about(), "donate": bool(core.about()["donate"])}})
+                                  "about": {**core.about(), "version": core.VERSION, "donate": bool(core.about()["donate"])}})
             if url.path == "/media" and allowed(q.get("path", "")):
                 return self.media(Path(q["path"]))
             self.reply(404, b"Not found", "text/plain")

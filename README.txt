@@ -5,6 +5,16 @@ Start
   2. Double-click setup.bat once. It installs or updates everything.
   3. Open My Clipper from your desktop, or with app.bat.
 
+New in 7.6
+  AI face tracking. It recognises the streamer and follows the face cam when it moves, changes size
+  or disappears. Faces of game characters are ignored. Turn it off under Face cam if you like.
+
+New in 7.5
+  Library has a "Recheck all captions" button for clips you already made. Wrong ones are made again.
+  If the stream was deleted, only the needed seconds are fetched again from the site.
+  Old versions are kept in Videos\My Clipper\Replaced clips.
+  The version is shown in the bottom right corner and in Settings.
+
 New in 7.4
   Optional Groq backup for captions, in Settings. Each person adds their own free key.
   The key is kept in %LocalAppData%\MyClipper\groq_key.txt. Never share that file.

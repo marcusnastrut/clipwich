@@ -459,6 +459,19 @@ def ask(model, lines, want, length):
         return json.loads(json.load(r)["message"]["content"])["clips"]
 
 
+def new_words(model, text):
+    """A new title and opening text for a clip whose old ones came from invented speech."""
+    props = {"title": {"type": "string"}, "hook": {"type": "string"}}
+    ready_ollama(model)
+    body = {"model": model, "stream": False, "think": "low" if model.startswith("gpt-oss") else False, "keep_alive": "10m",
+            "format": {"type": "object", "required": list(props), "properties": props}, "options": {"num_ctx": 4096, "temperature": 0.2},
+            "messages": [{"role": "user", "content": "This is said in a short gaming clip. Write title = a short post title, and hook = at most 6 "
+                          "punchy words shown on screen at the start. Use only what is really said, in the same language.\n\n" + text}]}
+    with ollama("/api/chat", body, 300) as r:
+        got = json.loads(json.load(r)["message"]["content"])
+    return str(got["title"]).strip()[:100], str(got["hook"]).strip()[:60]
+
+
 def choose(found, heard, duration, length, count):
     """Snap to sentences, drop overlaps, best first."""
     lines, peaks, chosen = heard["sentences"], heard["peaks"], []
@@ -738,12 +751,41 @@ def render(video, words, clip, out, s, facecam, encoder, size):
     (W, H), (w, h) = SIZES[s["shape"]], size
     cover = "scale={0}:{1}:force_original_aspect_ratio=increase:flags=lanczos,crop={0}:{1},setsar=1"
     path, hook_at = [], None
-    if s["layout"] == "facecam" and facecam:
-        x, y, fw, fh = facecam
-        top = int(H * 0.4) // 2 * 2
+    top = int(H * 0.4) // 2 * 2
+
+    def stacked(box, n=0):
+        x, y, fw, fh = box
+        return (f"split[a{n}][b{n}];[a{n}]crop=iw*{fw}:ih*{fh}:iw*{x}:ih*{y},{cover.format(W, top)}[top{n}];"
+                f"[b{n}]{cover.format(W, H - top)}[low{n}];[top{n}][low{n}]vstack,setsar=1")
+    parts = []
+    if s.get("track", True) and s["layout"] != "blur":
+        try:
+            import track
+            parts = track.follow(video, begin, end - begin, size, facecam if s["layout"] == "facecam" else None, probe(video)[2])
+        except Exception as e:                         # never lose a clip because of the tracking
+            log(f"Face tracking didn't work here: {type(e).__name__} {str(e)[:120]}")
+    if s["layout"] == "facecam" and parts:
+        graphs = []
+        for n, p in enumerate(parts):
+            if p["mode"] == "cam":
+                graphs.append(stacked(p["box"], n))
+                continue
+            # the streamer fills the screen, or there is no cam: one full picture
+            cw, ch = (int(h * W / H), h) if w / h > W / H else (w, int(w * H / W))
+            cw, ch = cw // 2 * 2, ch // 2 * 2
+            middle = p["home"][0] + p["home"][2] / 2 if p["home"] else 0.5
+            graphs.append(f"crop={cw}:{ch}:{int(min(max(middle * w - cw / 2, 0), w - cw))}:(ih-{ch})/2,scale={W}:{H}:flags=lanczos,setsar=1")
+        if parts[0]["mode"] == "cam":
+            hook_at = -top / H
+        graph = graphs[0]
+        if len(parts) > 1:
+            log(f"The face cam moved {len(parts) - 1} time{'s' * (len(parts) > 2)} in this clip, following it")
+            graph = (f"split={len(parts)}" + "".join(f"[s{n}]" for n in range(len(parts))) + ";" + ";".join(
+                f"[s{n}]trim=start={p['from']}" + (f":end={p['to']}" if n < len(parts) - 1 else "") + f",setpts=PTS-STARTPTS,{graphs[n]}[o{n}]"
+                for n, p in enumerate(parts)) + ";" + "".join(f"[o{n}]" for n in range(len(parts))) + f"concat=n={len(parts)}")
+    elif s["layout"] == "facecam" and facecam:
         hook_at = -top / H                             # just above the line between face cam and game
-        graph = (f"split[a][b];[a]crop=iw*{fw}:ih*{fh}:iw*{x}:ih*{y},{cover.format(W, top)}[top];"
-                 f"[b]{cover.format(W, H - top)}[low];[top][low]vstack")
+        graph = stacked(facecam)
     elif s["layout"] == "blur":
         graph = (f"split[a][b];[a]{cover.format(W // 4, H // 4)},boxblur=10:2,scale={W}:{H}[bg];"
                  f"[b]scale={W}:{H}:force_original_aspect_ratio=decrease:flags=lanczos,setsar=1[fg];"
@@ -752,7 +794,12 @@ def render(video, words, clip, out, s, facecam, encoder, size):
         wide = w / h > W / H
         cw, ch = (int(h * W / H), h) if wide else (w, int(w * H / W))
         cw, ch = cw // 2 * 2, ch // 2 * 2
-        path = follow(video, begin, end, cw, w) if wide else []
+        if wide and parts:
+            for p in parts:                            # glide with small movements, jump when the cam jumps
+                spots = [(max(0, t - p["from"]), f[0] + f[2] / 2) for t, f in p["faces"]]
+                path += [(round(t + p["from"], 3), x) for t, x in smooth(spots, p["to"] - p["from"], cw, w)]
+        elif wide:
+            path = follow(video, begin, end, cw, w)
         x = path[0][1] if path else (w - cw) // 2
         graph = f"crop={cw}:{ch}:{x}:(ih-{ch})/2,scale={W}:{H}:flags=lanczos,setsar=1"
     hook = (clip.get("hook") or clip.get("title", "")) if s["hook"] else ""
@@ -782,6 +829,7 @@ def safe(text, limit=60):
 
 
 def export(job):
+    from recheck import save_recipe
     video, s, clips = Path(job["video"]), job["settings"], job["clips"]
     w, h, _ = probe(video)
     if min(w, h) < 1080:
@@ -792,7 +840,7 @@ def export(job):
         tell(0, "Looking for the face cam")
         facecam = find_facecam(video)
         if not facecam:
-            log("No face cam found, following the face instead.")
+            log("No fixed face cam found, looking for the streamer in each clip.")
     if s["layout"] != "blur":
         Faces()   # fetch the face model once, before several clips need it
     encoder = pick_encoder()
@@ -807,6 +855,7 @@ def export(job):
         out = folder / f"{safe(clip.get('title', 'clip'))} {int(clip['start'])}s.mp4"
         try:
             render(video, words, clip, out, s, facecam, encoder, (w, h))
+            save_recipe(out, video, words, clip, s, facecam)
             log(f"Saved {out.name}")
         except Exception as e:
             failed += 1
@@ -845,6 +894,12 @@ def check(job):
         line("Face tracking", bool(faces.net or faces.old), "YuNet" if faces.net else "basic detector" if faces.old else "no detector")
     except Exception as e:
         line("Face tracking", False, e)
+    try:
+        import track
+        eyes = track.Eyes()
+        line("Streamer recognition", bool(eyes.id), "SFace" if eyes.id else "not available, faces are followed by position only")
+    except Exception as e:
+        line("Streamer recognition", False, e)
     line("Video encoder", True, pick_encoder())
     log(f"{'OK     ' if groq.key() else 'OFF    '}  Groq backup for captions  {'key saved' if groq.key() else 'optional, add a key in Settings'}")
     try:
@@ -856,7 +911,13 @@ def check(job):
         line("Ollama", False, "not running, it will be started when needed")
 
 
+def recheck(job):
+    import recheck as r
+    r.recheck(job)
+
+
 if __name__ == "__main__":
+    sys.modules["engine"] = sys.modules["__main__"]   # recheck.py uses this same copy
     core.prepare()
     task = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
-    {"find": find, "export": export, "facecam": facecam, "check": check}[task["task"]](task)
+    {"find": find, "export": export, "facecam": facecam, "check": check, "recheck": recheck}[task["task"]](task)
