@@ -1,7 +1,7 @@
 """Send a link or a video file to the Clipwich API and save the clips it makes.
     python example.py https://www.twitch.tv/videos/123456789
     python example.py C:/Videos/stream.mp4
-Start "Start API.bat" first. Needs only Python; the key is read from the file the API made."""
+Start api.bat first. Needs only Python; the key is read from the file the API made."""
 import json, os, sys, time, urllib.request
 from pathlib import Path
 
@@ -12,7 +12,7 @@ if len(sys.argv) < 2:
 try:
     KEY = os.getenv("CLIPPER_API_KEY") or (DATA / "api_key.txt").read_text(encoding="utf-8").strip()
 except OSError:
-    sys.exit('No API key found. Start "Start API.bat" once, so it can make one.')
+    sys.exit("No API key found. Start api.bat once, so it can make one.")
 
 
 def call(method, path, body=None):
@@ -34,7 +34,7 @@ try:
     job = call("POST", "/v1/jobs", {"url": source} if source.startswith("http") else {"file": str(Path(source).resolve())}
                | {"look_for": "Everything", "count": 5, "shape": "9:16", "captions": "highlight"})
 except OSError as e:
-    sys.exit(f"Couldn't reach the API at {BASE}. Is Start API.bat running? ({e})")
+    sys.exit(f"Couldn't reach the API at {BASE}. Is api.bat running? ({e})")
 print("Started", job["id"])
 while job["status"] in ("queued", "downloading", "analyzing", "exporting"):
     time.sleep(2)

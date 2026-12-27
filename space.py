@@ -1,7 +1,7 @@
 """What takes up space on this computer, and getting it back. Nothing here is deleted without the person asking for it."""
 import re, shutil, time
 from pathlib import Path
-import core, engine, music, post, recheck
+import core, cover, engine, music, post, recheck
 
 UNFINISHED = re.compile(r"\.(part|ytdl|temp|new)(-Frag\d+)?$|\.part-Frag\d+|\.dry\.m4a$|\.temp\.\w+$")
 
@@ -26,6 +26,7 @@ def leftovers():
     known = {music.id_of(c) for c in clips}
     folders = {c.parent.name for c in clips}
     out = [p for folder in (music.SOUND, recheck.RECIPES) for p in files_in(folder) if p.name.split(".")[0] not in known]
+    out += [p for p in files_in(cover.FOLDER) if p.parent.name not in known]
     for file in core.PROJECTS.glob("*.json"):
         data = core.read_json(file)
         if isinstance(data, dict) and data.get("video") and not Path(data["video"]).exists() and engine.safe(Path(data["video"]).stem) not in folders:
@@ -66,6 +67,7 @@ def delete_clip(clip):
     clip = Path(clip)
     notes = [music.dry_of(clip), music.SOUND / (music.id_of(clip) + ".json"), recheck.recipe_file(clip), post.file_of(clip, "saved"), post.file_of(clip, "ideas")]
     remove(clip)
+    cover.forget(clip)
     for p in (clip.with_suffix(".jpg"), clip.with_suffix(".txt"), *notes):
         p.unlink(missing_ok=True)
     if not any(clip.parent.iterdir()):

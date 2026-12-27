@@ -3,7 +3,7 @@ import json, mimetypes, os, queue, re, secrets, subprocess, sys, tempfile, threa
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
-import core, groq, music, post, recheck, space, stats, twitch
+import core, cover, groq, music, post, recheck, space, stats, twitch
 from downloads import Queue
 
 core.prepare()
@@ -179,13 +179,14 @@ def library():
     files = sorted(core.CLIPS.rglob("*.mp4"), key=lambda p: -p.stat().st_mtime)[:200]
     checked = recheck.results()
     return [{"posted": post.posted(p), "check": checked.get(str(p)), "path": str(p), "name": p.stem, "source": p.parent.name, "size": p.stat().st_size,
-             "music": music.name_of(p), "made": p.stat().st_mtime, "thumb": str(p.with_suffix(".jpg")) if p.with_suffix(".jpg").exists() else "",
+             "music": music.name_of(p), "made": p.stat().st_mtime, "cover": cover.image_of(p).stat().st_mtime if cover.image_of(p).exists() else 0,
+             "thumb": str(cover.image_of(p)) if cover.image_of(p).exists() else str(p.with_suffix(".jpg")) if p.with_suffix(".jpg").exists() else "",
              "post": p.with_suffix(".txt").read_text(encoding="utf-8") if p.with_suffix(".txt").exists() else p.stem} for p in files]
 
 
 def allowed(path):
     path = Path(path).resolve()
-    return path in opened or any(path.is_relative_to(d.resolve()) for d in (core.DOWNLOADS, core.CLIPS, core.PROJECTS, music.BUILT_IN, music.OWN, music.SOUND))
+    return path in opened or any(path.is_relative_to(d.resolve()) for d in (core.DOWNLOADS, core.CLIPS, core.PROJECTS, music.BUILT_IN, music.OWN, music.SOUND, cover.FOLDER))
 
 
 def frame(video, at):
@@ -317,6 +318,9 @@ ACTIONS = {
     "tracks": lambda b: music.catalog(),
     "clip_music": lambda b: music.details(own_clip(b)),
     "clip_music_save": lambda b: music.change(not_being_made(own_clip(b)), b.get("mix")),
+    "cover": lambda b: cover.details(own_clip(b)),
+    "cover_preview": lambda b: cover.preview(own_clip(b), b.get("choice")),
+    "cover_save": lambda b: cover.save(own_clip(b), b.get("choice")),
     "space": lambda b: space.report(),
     "space_clean": lambda b: space.clean(),
     "delete_stream": delete_stream,

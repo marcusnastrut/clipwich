@@ -68,6 +68,7 @@
       <div class="field"><span>Face cam</span><button id="cam">Mark face cam</button></div>
       <label class="field"><span>AI face tracking</span><span class="row tick"><input type="checkbox" data-set="track"> Follow the cam</span></label>
       <label class="field"><span>Two or more voices</span><span class="row tick"><input type="checkbox" data-set="voices"> Separate captions</span></label>
+      <label class="field"><span>Thumbnail</span><span class="row tick"><input type="checkbox" data-set="covers"> Make one</span></label>
       <label class="field"><span>Background music</span><select data-set="music"><option value="fit">Where it fits</option><option value="off">Off</option></select></label>
       <label class="field"><span>Music volume <span class="num" id="mvtext"></span></span><input type="range" min="0" max="100" step="5" data-set="music_volume" id="mv"></label>
     </div>
@@ -114,6 +115,7 @@
   <div class="two"><video id="postvideo" controls></video><div>
     <div class="pair"><label class="field"><span>Streamer in this clip</span><input type="text" id="streamer" maxlength="60"></label><label class="field"><span>Your channel name</span><input type="text" id="channel" maxlength="60"></label></div>
     <div class="row" style="margin:14px 0 8px"><h2>Title ideas</h2><button class="push" id="newideas">Suggest texts</button></div><p class="hint" id="ideahint" role="status"></p><div id="ideas"></div><p class="hint" id="byline" style="margin-top:8px"></p>
+    <div class="site" id="postcover"><h2>Thumbnail</h2><div class="pc"><img id="pcimg" alt="The thumbnail of this clip"><div><p class="hint">On YouTube: after the upload, open the Short in YouTube Studio, press the pencil and choose Upload file under Thumbnail. If that isn't there, verify your account at youtube.com/verify. On TikTok: Edit cover, then Upload cover. The picture is in the same folder as the clip.</p><button id="pcedit" style="margin-top:10px">Change thumbnail</button></div></div></div>
     <div class="site"><h2>YouTube Shorts</h2>
       <label class="field"><span>Title <span id="titlecount"></span></span><input type="text" id="yttitle" maxlength="100"></label>
       <label class="field"><span>Description</span><textarea id="ytdesc" rows="7"></textarea></label>
@@ -132,6 +134,13 @@
         <div class="field" style="margin-top:14px"><span>Where the music plays <b class="num" id="mixrange"></b></span><div id="lane"><div id="lanebed"><button class="grip" id="gripa" aria-label="Music starts here"></button><button class="grip" id="gripb" aria-label="Music stops here"></button></div><div id="lanehead"></div></div></div></div>
       <p class="hint" id="mixnote"></p>
       <div class="row"><button class="go" id="mixsave">Save</button><button id="mixauto" class="quiet">Use the automatic choice</button><button id="mymusic" class="quiet push">Add your own music</button></div></div></div></dialog>
+<dialog id="cover"><div class="row"><h2 id="covertitle">Thumbnail</h2><button class="quiet push" id="coverclose">Close</button></div>
+  <div class="mix"><div id="coverbig" class="coverbig"><img alt="Preview of the thumbnail"></div>
+    <div class="mixr"><label class="field"><span>Words, 2 to 4 work best</span><input type="text" id="covertext" maxlength="60"></label><div id="covertexts" class="chips"></div>
+      <div class="field"><span>Picture</span><div id="coverstills"></div></div>
+      <div class="field"><span>Look</span><div class="view small" id="coverlooks" style="padding:4px"><button data-look="game">Game behind</button><button data-look="color">Bright color</button><button data-look="close">Close-up</button></div></div>
+      <div class="field"><span>Color</span><div id="covercolors"></div></div>
+      <p class="hint" id="covernote"></p><div class="row"><button class="go" id="coversave">Save thumbnail</button></div></div></div></dialog>
 <dialog id="ask"><h2 id="asktitle"></h2><p class="hint" id="asktext" style="margin:8px 0 18px;max-width:52ch"></p><div class="row"><button id="askyes" class="go"></button><button id="askno">Cancel</button></div></dialog>
 <div id="tip" hidden></div>
 <dialog id="play"><video controls></video><div class="row" style="margin-top:12px"><button class="push" onclick="this.closest('dialog').close()">Close</button></div></dialog>

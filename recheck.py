@@ -326,6 +326,12 @@ def remake(clip, info, words, wav, s, encoder):
         music.store(clip, new["mix"], out.with_suffix(".dry.m4a"))
         if out.with_suffix(".jpg").exists():
             shutil.copyfile(out.with_suffix(".jpg"), clip.with_suffix(".jpg"))
+        if s.get("covers", True):
+            try:
+                import cover
+                cover.after_export(clip, file, begin, begin + info["seconds"], facecam, info, log)
+            except Exception as e:
+                log(f"Couldn't make a thumbnail: {type(e).__name__} {str(e)[:120]}")
     # written in the stream's own times, so the next recheck finds the stream again
     if info["exact"]:
         at = info["start"]

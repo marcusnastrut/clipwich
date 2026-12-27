@@ -38,7 +38,7 @@ def explain(error):
     if any(w in low for w in ("log in", "login", "sign in", "cookies", "private", "subscriber")):
         return "This video needs an account. Sign in to the site in Firefox, then pick Firefox under Settings."
     if "javascript runtime" in low:
-        return "Deno is missing, and YouTube needs it. Run Repair in the Clipwich folder."
+        return "Deno is missing, and YouTube needs it. Run setup.bat (or install-tools.bat) in the Clipwich folder."
     if any(w in low for w in ("getaddrinfo", "timed out", "connection")):
         return "The connection dropped. Check your internet and retry."
     return error.replace("ERROR: ", "")[:220] or "The download failed. Try updating the downloader in Settings."

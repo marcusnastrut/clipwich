@@ -94,11 +94,12 @@ def suggest(job):
     if not said and not title:
         sys_exit("There is nothing said in this clip to write about.")
     props = {"titles": {"type": "array", "items": {"type": "string"}}, "description": {"type": "string"},
-             "caption": {"type": "string"}, "hashtags": {"type": "array", "items": {"type": "string"}}}
+             "caption": {"type": "string"}, "covers": {"type": "array", "items": {"type": "string"}}, "hashtags": {"type": "array", "items": {"type": "string"}}}
     ask = ("Write these for the clip below, in the language that is spoken in it.\n"
            "titles = 5 titles that are really different from each other: what is at stake, a question, the turning point, the reaction, the plain facts.\n"
            "description = two short sentences for YouTube: what is going on, then why it is worth watching. No hashtags.\n"
            "caption = one casual line for TikTok, different from the titles. No hashtags.\n"
+           "covers = 3 different texts for the thumbnail, 2 to 4 short words each, readable at a glance, not the same as a title. ONE word in capitals.\n"
            "hashtags = 3 to 5 single words without #, the game and the topic first.\n\n"
            f"Streamer: {streamer or 'unknown, so do not name anyone as the streamer'}\nWorking title: {title}\nWhat is said: {said or '(nothing)'}")
     before = (core.read_json(file_of(clip, "ideas"), {}) or {}).get("titles", [])
@@ -108,7 +109,7 @@ def suggest(job):
     messages = [{"role": "system", "content": writer.STYLE}, {"role": "user", "content": ask}]
     for again in (False, True):
         got, by = writer.write(messages, props, job["settings"], engine.log)
-        if again or not any(polite.rude(t) for t in (*got["titles"], got["description"], got["caption"])):
+        if again or not any(polite.rude(t) for t in (*got["titles"], *got.get("covers", []), got["description"], got["caption"])):
             break
         engine.log("The texts had swear words in them, asking for others")
         engine.tell(60, "Writing cleaner texts")
@@ -123,7 +124,8 @@ def suggest(job):
         titles = [polite.first(title)]
     POSTS.mkdir(parents=True, exist_ok=True)
     core.write_json(file_of(clip, "ideas"), {"titles": titles, "description": tame_lines(got["description"])[:1500], "caption": line(got["caption"], 300),
-                                             "tags": tags_of(got["hashtags"]), "mtime": clip.stat().st_mtime, "made": time.time(), "by": by})
+                                             "tags": tags_of(got["hashtags"]), "mtime": clip.stat().st_mtime, "made": time.time(), "by": by,
+                                             "covers": [t for t in (line(t, 40) for t in got.get("covers", []) if not polite.rude(t)) if t][:3]})
     engine.tell(100, "Post ideas ready")
 
 

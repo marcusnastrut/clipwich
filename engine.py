@@ -450,7 +450,7 @@ def ready_ollama(model):
     except OSError:
         exe = shutil.which("ollama") or Path(os.getenv("LOCALAPPDATA", "")) / "Programs/Ollama/ollama.exe"
         if not Path(exe).exists():
-            raise RuntimeError("Ollama isn't installed. Run Repair in the Clipwich folder.")
+            raise RuntimeError("Ollama isn't installed. Run setup.bat (or install-tools.bat) in the Clipwich folder.")
         tell(0, "Starting the AI")
         subprocess.Popen([str(exe), "serve"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                          creationflags=core.NOWIN | getattr(subprocess, "DETACHED_PROCESS", 0) if core.WINDOWS else 0)
@@ -992,6 +992,13 @@ def export(job):
             music.store(out, clip["mix"], out.with_suffix(".dry.m4a"))
             out.with_suffix(".dry.m4a").unlink(missing_ok=True)
             log(f"Saved {out.name}")
+            if s.get("covers", True):
+                try:
+                    import cover
+                    with timed("making the thumbnail"):
+                        cover.after_export(out, video, float(clip["start"]), float(clip["end"]), facecam, clip, log)
+                except Exception as e:                 # the clip itself is fine
+                    log(f"Couldn't make a thumbnail: {type(e).__name__} {str(e)[:120]}")
         except Exception as e:
             failed += 1
             log(f"Could not export {out.name}: {e}")
@@ -1016,9 +1023,9 @@ def check(job):
     def line(name, ok, detail=""):
         log(f"{'OK     ' if ok else 'PROBLEM'}  {name}  {detail}")
     for name, tool in (("FFmpeg", "ffmpeg"), ("FFprobe", "ffprobe"), ("Deno, for YouTube", "deno")):
-        line(name, bool(shutil.which(tool)), shutil.which(tool) or "missing, run Repair in the Clipwich folder")
+        line(name, bool(shutil.which(tool)), shutil.which(tool) or "missing, run setup.bat (or install-tools.bat) in the Clipwich folder")
     r = run([core.PYTHON, "-m", "yt_dlp", "--version"])
-    line("Downloader", r.returncode == 0, r.stdout.strip() or "missing, run Repair in the Clipwich folder")
+    line("Downloader", r.returncode == 0, r.stdout.strip() or "missing, run setup.bat (or install-tools.bat) in the Clipwich folder")
     try:
         cli = whisper_cli()
         line("Speech on the graphics card", bool(cli), cli or "not available, the processor will be used")
