@@ -5,6 +5,11 @@ Start
   2. Double-click setup.bat once. It installs or updates everything.
   3. Open Clipwich from your desktop, or with app.bat.
 
+New in 8.3
+  Quiet background music where it fits. Every built-in track was written for Clipwich, so your clips can't be claimed for it.
+  Choose the mood per clip, or switch it off. Put your own tracks in Videos\My Clipper\Music (only music you may use).
+  Opening texts are written in clear words, without swearing or misheard quotes.
+
 New in 8.2
   When several people talk, each gets their own captions, with their own place and color, also when they talk at once.
   The first export fetches two small models for this (35 MB).

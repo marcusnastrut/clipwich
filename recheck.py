@@ -32,6 +32,7 @@ def save_recipe(out, video, words, clip, s, facecam):
     core.write_json(recipe_file(out), {
         "video": str(video), "start": begin, "end": end, "title": clip.get("title", ""), "hook": clip.get("hook", ""), "type": clip.get("type", "clip"),
         "style": {k: s[k] for k in STYLE}, "facecam": facecam, "voice": clip.get("voice"),
+        "track": clip.get("track", ""), "music_level": s.get("music_level", "normal"),
         "words": [w for w in words if begin - 0.1 <= w["start"] < end]})
 
 
@@ -292,8 +293,8 @@ def remake(clip, info, words, wav, s, encoder):
         with engine.timed("getting the stream"):
             file, begin = source(info, wav, tmp, s)
         w, h, _ = engine.probe(file)
-        style = {**s, **info["style"]}
-        new = {"title": info["title"], "hook": info["hook"], "type": info["type"], "start": begin, "end": begin + info["seconds"], "voice": info.get("voice")}
+        style = {**s, **info["style"], "music_level": info.get("music_level", "normal")}
+        new = {"title": info["title"], "hook": info["hook"], "type": info["type"], "start": begin, "end": begin + info["seconds"], "voice": info.get("voice"), "track": info.get("track", "")}
         moved = [{**x, "start": x["start"] + begin, "end": x["end"] + begin} for x in words]
         facecam = info["facecam"]
         if not info["exact"] and (box := old_facecam(clip, file, begin, style["shape"])):

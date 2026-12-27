@@ -51,7 +51,7 @@ main{overflow:auto;padding:28px 32px 32px}p.hint,.hint{color:var(--soft)}section
 #list{display:grid;max-height:calc(100vh - 380px);min-height:260px;overflow:auto;align-content:start}
 .m{display:grid;grid-template-columns:auto 112px 1fr;gap:12px;padding:10px;border-radius:8px;cursor:pointer;align-items:start}.m:hover{background:var(--panel)}.m.on{background:var(--panel);box-shadow:inset 3px 0 var(--c)}.m input{margin-top:3px}
 .m img{width:112px;aspect-ratio:16/9;object-fit:cover;border-radius:6px;background:var(--well)}.m .k{color:var(--c);font-weight:650;text-transform:capitalize}.m .ti{font-weight:650}.m .why{color:var(--soft);font-size:13px}
-.look{display:grid;grid-template-columns:repeat(auto-fit,minmax(138px,1fr));gap:14px 12px;padding-top:16px;border-top:1px solid var(--line)}.foot{position:sticky;bottom:-32px;background:var(--base);padding:14px 0;border-top:1px solid var(--line)}
+.look .tick{height:39px;flex-wrap:nowrap;white-space:nowrap;gap:8px}.look{display:grid;grid-template-columns:repeat(auto-fit,minmax(138px,1fr));gap:14px 12px;padding-top:16px;border-top:1px solid var(--line)}.foot{position:sticky;bottom:-32px;background:var(--base);padding:14px 0;border-top:1px solid var(--line)}
 /* trending */
 .hotbar{display:grid;grid-template-columns:150px 200px minmax(0,1fr) auto;gap:12px;align-items:end;margin:18px 0 22px}.hot{display:grid;grid-template-columns:290px minmax(0,1fr);gap:26px;align-items:start}
 #tops{display:grid;gap:2px}#tops button{display:grid;grid-template-columns:20px 38px minmax(0,1fr) auto;gap:10px;align-items:center;text-align:left;background:none;padding:8px 10px;white-space:normal}#tops button:hover{background:var(--panel)}#tops button[aria-pressed=true]{background:var(--raised)}
@@ -133,7 +133,8 @@ dialog{background:var(--base);color:var(--text);border:1px solid var(--line);bor
           <label class="field"><span>Starts</span><div class="row"><input type="text" class="num" id="start"><button id="setstart">Set to now</button></div></label>
           <label class="field"><span>Ends</span><div class="row"><input type="text" class="num" id="end"><button id="setend">Set to now</button></div></label>
           <label class="field"><span>Post title</span><input type="text" id="title"></label>
-          <label class="field"><span>Text on screen</span><input type="text" id="hooktext"></label></div>
+          <label class="field"><span>Text on screen</span><input type="text" id="hooktext"></label>
+          <label class="field"><span>Music</span><div class="row"><select id="music" style="flex:1;width:auto"><option value="auto"></option><option value="none">No music</option><option value="warm">Warm</option><option value="calm">Calm</option><option value="tense">Tense</option><option value="playful">Playful</option></select><button id="listen">Listen</button></div></label></div>
         </div></div>
       <div><div class="row" style="margin-bottom:6px"><h2 id="mcount">Moments</h2><button class="quiet push" id="all">Tick all</button><button class="quiet" id="none">Untick all</button></div>
         <div id="list"></div><p class="hint" id="nomoments">Moments show up here and on the strip above. Each one can be trimmed before you export it.</p></div>
@@ -147,8 +148,11 @@ dialog{background:var(--base);color:var(--text);border:1px solid var(--line);bor
       <label class="field"><span>Text on screen</span><span class="row" style="height:36px"><input type="checkbox" data-set="hook"> Show at start</span></label>
       <label class="field"><span>Fix misheard words</span><input type="text" data-set="fixes" placeholder="Chad = chat, Jinxy = Jynxzi" title="wrong = right, separated by commas"></label>
       <div class="field"><span>Face cam</span><button id="cam">Mark face cam</button></div>
-      <label class="field"><span>AI face tracking</span><span class="row" style="height:36px"><input type="checkbox" data-set="track"> Follow it when it moves</span></label>
-      <label class="field"><span>Several people talking</span><span class="row" style="height:36px"><input type="checkbox" data-set="voices"> Separate captions</span></label>
+      <label class="field"><span>AI face tracking</span><span class="row tick"><input type="checkbox" data-set="track"> Follow the cam</span></label>
+      <label class="field"><span>Two or more voices</span><span class="row tick"><input type="checkbox" data-set="voices"> Separate captions</span></label>
+      <label class="field"><span>Background music</span><select data-set="music"><option value="fit">Where it fits</option><option value="off">Off</option></select></label>
+      <label class="field"><span>Music volume</span><select data-set="music_level"><option value="quiet">Quiet</option><option value="normal">Normal</option><option value="louder">Louder</option></select></label>
+      <div class="field"><span>Your own music</span><button id="mymusic">Open the folder</button></div>
     </div>
     <div class="row foot"><button class="go" id="export" style="font-size:16px;padding:10px 22px">Export clips</button><span class="hint" id="footnote"></span></div>
   </div>
@@ -316,7 +320,8 @@ function drawList(){$("list").textContent="";P.moments.forEach((m,i)=>{const r=e
   const x=el("div"),k=el("div","row num");k.append(el("span","k",m.type),el("span","tm hint"),el("span","hint",m.score+"/100"));x.append(k,el("div","ti"),el("div","why",m.reason||""));r.append(t,img,x);r.onclick=()=>pick(i,true);r.title=m.text||"";$("list").append(r);label(i)});
   $("nomoments").hidden=P.moments.length>0;$("mcount").textContent=P.moments.length?`${P.moments.length} moments`:"Moments"}
 function label(i){const r=$("list").children[i],m=P.moments[i];r.querySelector(".ti").textContent=m.title;r.querySelector(".tm").textContent=clock(m.start)+", "+Math.round(m.end-m.start)+" s"}
-function pick(i,play){sel=i;const m=P.moments[i];[...$("list").children].forEach((r,k)=>r.classList.toggle("on",k===i));$("edit").hidden=false;$("start").value=clock(m.start,1);$("end").value=clock(m.end,1);$("title").value=m.title;$("hooktext").value=m.hook||"";
+function pick(i,play){sel=i;const m=P.moments[i];[...$("list").children].forEach((r,k)=>r.classList.toggle("on",k===i));$("edit").hidden=false;$("start").value=clock(m.start,1);$("end").value=clock(m.end,1);$("title").value=m.title;$("hooktext").value=m.hook||"";$("music").value=m.music||"auto";tune.pause();
+    paintMusic();
   drawStrip();player.currentTime=m.start;stopAt=m.end;if(play){player.play().catch(()=>{});$("list").children[i].scrollIntoView({block:"nearest"})}}
 function save(){clearTimeout(saver);const v=P.video,m=P.moments;saver=setTimeout(()=>{if(P&&P.video===v)act("moments",{moments:m})},500)}
 function setTime(k,v){const m=P.moments[sel],n={start:m.start,end:m.end,[k]:v};if(v===null||n.end<=n.start||n.start<0||P.duration&&n.end>P.duration+1)toast("The clip has to end after it starts, and stay inside the video.");else{m[k]=v;label(sel);save()}
@@ -328,6 +333,15 @@ const tickAll=v=>{if(!P)return;P.moments.forEach(m=>m.on=v);all("#list input").f
 function updateFoot(){const c=P?P.moments.filter(m=>m.on):[],busy=S.job.running||S.queued>0;$("export").textContent=c.length?`Export ${c.length} clip${c.length>1?"s":""}`:"Export clips";$("export").disabled=!c.length||busy;$("find").disabled=busy;
   $("footnote").textContent=c.length?left(c.reduce((a,m)=>a+m.end-m.start,0))+" of video in total":""}
 $("find").onclick=async()=>{await act("find");poll()};$("export").onclick=async()=>{await act("export",{clips:P.moments.filter(m=>m.on)});poll()};$("cancel").onclick=()=>act("cancel");
+
+/* music */
+const tune=new Audio();tune.volume=.5;tune.onplay=()=>$("listen").textContent="Stop";tune.onpause=()=>$("listen").textContent="Listen";
+const moodOf=m=>m.type==="angry"?"":"mood"in m?(m.mood==="none"?"":m.mood):m.type==="emotional"?"warm":"";
+const musicFor=m=>{const c=m.music||"auto";return c==="none"?"":c!=="auto"?c:S.settings.music==="fit"?moodOf(m):""};
+function paintMusic(){const m=P&&P.moments[sel];if(!m)return;const a=S.settings.music==="fit"?moodOf(m):"";$("music").options[0].textContent=a?`Automatic (${a})`:"Automatic (no music)";$("listen").disabled=!musicFor(m)}
+$("music").onchange=e=>{P.moments[sel].music=e.target.value;tune.pause();paintMusic();save()};
+$("listen").onclick=async()=>{if(!tune.paused)return tune.pause();const m=P.moments[sel];player.pause();tune.src=media(await act("track",{mood:musicFor(m),at:m.start}));tune.play().catch(()=>toast("This track can't be played here."))};
+$("mymusic").onclick=()=>act("music_folder");all("[data-set=music]").forEach(i=>i.addEventListener("change",()=>setTimeout(paintMusic,400)));
 
 /* face cam */
 const shot=$("shot"),img=shot.querySelector("img");let from=null;

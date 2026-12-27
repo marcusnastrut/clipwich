@@ -228,7 +228,7 @@ def export(job, selection):
         return
     change(job, status="exporting", stage="export", pct=0, text="Starting", error="", clips=[])
     proj = core.read_json(core.project_file(job["video"]), {}) or {}
-    err = run_engine(job, "export", clips=[{k: c.get(k) for k in ("start", "end", "title", "hook", "type")} for c in clips],
+    err = run_engine(job, "export", clips=[{k: c.get(k) for k in ("start", "end", "title", "hook", "type", "mood", "music") if k in c} for c in clips],
                      facecam=job.get("facecam") or proj.get("facecam"))
     if err == CANCEL:
         finish_cancel(job)

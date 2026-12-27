@@ -1,0 +1,7 @@
+The eight tracks in this folder are original pieces written for Clipwich. No existing song was used.
+They are released under CC0 1.0 (public domain): use them in any video, also one that earns money. No credit is needed.
+https://creativecommons.org/publicdomain/zero/1.0/
+
+They are played with instrument recordings from VSCO 2 Community Edition by Versilian Studios (CC0 1.0).
+The upright piano was sampled by Simon Dalzell of Ivy Audio. Thank you!
+https://github.com/sgossner/VSCO-2-CE

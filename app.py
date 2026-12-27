@@ -3,7 +3,7 @@ import json, mimetypes, os, queue, re, secrets, subprocess, sys, tempfile, threa
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
-import core, groq, post, recheck, stats, twitch
+import core, groq, music, post, recheck, stats, twitch
 from downloads import Queue
 
 core.prepare()
@@ -185,7 +185,7 @@ def library():
 
 def allowed(path):
     path = Path(path).resolve()
-    return path in opened or any(path.is_relative_to(d.resolve()) for d in (core.DOWNLOADS, core.CLIPS, core.PROJECTS))
+    return path in opened or any(path.is_relative_to(d.resolve()) for d in (core.DOWNLOADS, core.CLIPS, core.PROJECTS, music.BUILT_IN, music.OWN))
 
 
 def frame(video, at):
@@ -292,6 +292,8 @@ ACTIONS = {
     "hot_clips": lambda b: twitch.clips(b["who"], b.get("period", "day")),
     "hot_watch": lambda b: bool(webbrowser.open(twitch.clip_page(b["url"]))),
     "clip_this": clip_this,
+    "track": lambda b: str(music.tracks(b["mood"])[int(b["at"]) % len(music.tracks(b["mood"]))]) if b.get("mood") in music.MOODS else None,
+    "music_folder": lambda b: music.prepare() or show_in_folder(music.OWN),
     "who_to_clip": who_to_clip,
     "my_stats": lambda b: stats.mine(),
     "read_stats": read_stats,

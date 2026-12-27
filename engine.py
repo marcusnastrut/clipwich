@@ -473,16 +473,24 @@ def ready_ollama(model):
                     tell(d.get("completed", 0) / d["total"] * 100, f"Getting the AI model {model} (first time only)")
 
 
+HOOK = ("at most 6 words shown on screen at the start, for somebody who has never seen this stream: what is about to happen, or a question "
+        "that is answered later. In your own words, never a quote, because the transcript has misheard words. It has to make sense by itself, "
+        "without swearing or anything that sounds hateful, violent or political out of context.")
+
+
 def ask(model, lines, want, length):
     props = {"start": {"type": "number"}, "end": {"type": "number"},
              "type": {"type": "string", "enum": ["funny", "emotional", "angry", "interesting"]},
-             "title": {"type": "string"}, "hook": {"type": "string"}, "reason": {"type": "string"}, "score": {"type": "number"}}
+             "title": {"type": "string"}, "hook": {"type": "string"}, "reason": {"type": "string"}, "score": {"type": "number"},
+             "mood": {"type": "string", "enum": ["none", "warm", "calm", "tense", "playful"]}}
     schema = {"type": "object", "required": ["clips"], "properties": {"clips": {
         "type": "array", "items": {"type": "object", "required": list(props), "properties": props}}}}
     prompt = (f"Find up to 8 of the {want} moments in this video transcript, for TikTok, Reels and Shorts. Each must make sense "
               f"on its own and last {length[0]}-{length[1]} seconds, so it spans several lines. Start on a strong hook and end on a "
               "finished sentence. [LOUD] marks shouting or laughter, often a good reaction. title = short post title. "
-              "hook = at most 6 punchy words shown on screen. Write title and hook in the transcript's language. "
+              f"hook = {HOOK} Write title and hook in the transcript's language. "
+              "mood = quiet background music that would help: warm for heartfelt moments, calm for stories and thoughts, tense for a slow "
+              "build-up, playful for a silly story, none for shouting, fast talk, quick jokes and most gaming reactions. "
               "reason = one short sentence on why people keep watching. score = whole number 0-100, be strict. "
               "Times are in seconds.\n\n" + "\n".join(lines))
     body = {"model": model, "messages": [{"role": "user", "content": prompt}], "format": schema, "stream": False,
@@ -498,11 +506,30 @@ def new_words(model, text):
     ready_ollama(model)
     body = {"model": model, "stream": False, "think": "low" if model.startswith("gpt-oss") else False, "keep_alive": "10m",
             "format": {"type": "object", "required": list(props), "properties": props}, "options": {"num_ctx": 4096, "temperature": 0.2},
-            "messages": [{"role": "user", "content": "This is said in a short gaming clip. Write title = a short post title, and hook = at most 6 "
-                          "punchy words shown on screen at the start. Use only what is really said, in the same language.\n\n" + text}]}
+            "messages": [{"role": "user", "content": "This is said in a short gaming clip. Write title = a short post title, and hook = "
+                          + HOOK + " Use only what really happens, in the same language.\n\n" + text}]}
     with ollama("/api/chat", body, 300) as r:
         got = json.loads(json.load(r)["message"]["content"])
     return str(got["title"]).strip()[:100], str(got["hook"]).strip()[:60]
+
+
+def better_hooks(model, clips, heard):
+    """Write an opening text again when it is rude, or just a quote that nobody understands without the stream."""
+    import music
+    for c in clips:
+        text = " ".join(x["text"] for x in heard["sentences"] if c["start"] - 0.5 <= x["start"] < c["end"])
+        if not text or not (why := music.weak(c.get("hook", ""), text)):
+            continue
+        try:
+            with timed("writing better opening texts"):
+                hook = new_words(model, text)[1]
+        except (OSError, RuntimeError, ValueError, KeyError, TypeError, SystemExit) as e:
+            log(f"Couldn't write a better opening text: {type(e).__name__} {str(e)[:100]}")
+            hook = ""
+        if music.weak(hook, text) in ("empty", "rude"):    # a second quote is still better than nothing
+            hook = next((t for t in (c.get("title", ""), "Wait for it") if not music.RUDE.search(t) and t), "Wait for it")[:60]
+        log(f"Opening text was {why}, now: {hook}")
+        c["hook"] = hook
 
 
 def choose(found, heard, duration, length, count):
@@ -566,6 +593,9 @@ def find(job):
     if not clips:
         sys.exit("ERROR: there is no speech and nothing loud in this video, so there was nothing to pick.")
     clips.sort(key=lambda c: c["start"])
+    if any(c.get("mood") for c in clips):                # the AI chose these
+        tell(100, "Checking the opening texts")
+        better_hooks(s["model"], clips, heard)
     doubt = [c for c in clips if any(a < c["end"] and b > c["start"] for a, b in heard.get("unclear", []))]
     if doubt:
         note = (note + " " if note else "") + "Speech was hard to make out, so check the captions of: " + ", ".join(
@@ -869,11 +899,33 @@ def render(video, words, clip, out, s, facecam, encoder, size):
             (tmp / "moves.txt").write_text("".join(f"{t} crop x {x};\n" for t, x in path), encoding="utf-8")
             full = "sendcmd=f=moves.txt," + graph
         length = end - begin
-        with timed("making the video"):
-            r = run(["ffmpeg", "-y", "-loglevel", "error", "-ss", begin, "-i", video.resolve(), "-t", length,
-                     "-vf", full + ",ass=subs.ass", "-af", f"loudnorm=I=-14:TP=-1.5,afade=t=out:st={max(length - 0.3, 0)}:d=0.3",
-                     "-ar", "48000", "-c:v", encoder, *QUALITY[encoder], "-pix_fmt", "yuv420p", "-movflags", "+faststart",
+
+        def make(track):
+            sound = ["-af", f"loudnorm=I=-14:TP=-1.5,afade=t=out:st={max(length - 0.3, 0)}:d=0.3"]
+            if track:
+                import music
+                sound = ["-filter_complex", music.mix(s.get("music_level", "normal"), length), "-map", "0:v:0", "-map", "[sound]"]
+            return run(["ffmpeg", "-y", "-loglevel", "error", "-ss", begin, "-i", video.resolve(),
+                     *(["-stream_loop", "-1", "-i", track.resolve()] if track else []), "-t", length,
+                     "-vf", full + ",ass=subs.ass", *sound, "-ar", "48000", "-c:v", encoder, *QUALITY[encoder], "-pix_fmt", "yuv420p", "-movflags", "+faststart",
                      "-c:a", "aac", "-b:a", "192k", out.resolve()], cwd=tmp)
+        track, why = None, ""
+        try:
+            import music
+            track, why = music.choose(clip, s, video, words)
+        except Exception as e:                         # a clip without music is better than no clip
+            log(f"Couldn't choose music: {type(e).__name__} {str(e)[:120]}")
+        with timed("making the video"):
+            r = make(track)
+            if r.returncode and track:
+                log(f"{track.name} couldn't be added, making this clip without music")
+                track = None
+                r = make(None)
+        clip["track"] = str(track) if track else ""
+        if track:
+            log(f"Music: {track.stem}")
+        elif why:
+            log(f"No music: {why}")
     if r.returncode:
         out.unlink(missing_ok=True)
         raise RuntimeError(" ".join(core.clean_lines(r.stderr))[-300:] or "ffmpeg stopped without saying why")
@@ -1000,6 +1052,9 @@ def hot(job):
         try:
             with timed("writing the title"):
                 title, hook = new_words(s["model"], text)
+            import music
+            if music.RUDE.search(hook):
+                hook = "" if music.RUDE.search(title) else title
         except (OSError, RuntimeError, ValueError, KeyError) as e:
             log(f"Keeping Twitch's title: {str(e)[:120]}")
     key = core.key_of(video)
