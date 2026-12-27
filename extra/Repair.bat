@@ -1,5 +1,6 @@
 @echo off
-cd /d "%~dp0"
+rem Installs or repairs everything Clipwich needs. The installer runs this by itself.
+cd /d "%~dp0.."
 title Clipwich - installing tools
 where winget >nul 2>nul || (echo winget not found. Install "App Installer" from the Microsoft Store, then run this again. & pause & exit /b 1)
 
@@ -10,11 +11,14 @@ for %%P in (Python.Python.3.12 Gyan.FFmpeg DenoLand.Deno Ollama.Ollama Microsoft
 )
 
 echo [2/3] Preparing Python...
+rem Versions before 9.0 kept Python in .venv. Moving it saves downloading the packages again.
+if exist .venv if not exist runtime move .venv runtime >nul 2>nul
 set "PY=py -3.12"
 %PY% --version >nul 2>nul || set PY="%LocalAppData%\Programs\Python\Python312\python.exe"
-%PY% -m venv .venv || (echo Python is not ready. Close this window, then run install-tools.bat in the Clipwich folder. & pause & exit /b 1)
-.venv\Scripts\python -m pip install -q -U pip
-.venv\Scripts\python -m pip install -U -r requirements.txt || (echo Package install failed. Check your internet, then run install-tools.bat in the Clipwich folder. & pause & exit /b 1)
+%PY% -m venv runtime || (echo Python is not ready. Close Clipwich and this window, then run Repair.bat again. & pause & exit /b 1)
+runtime\Scripts\python -m pip install -q -U pip
+runtime\Scripts\python -m pip install -U -r app\requirements.txt || (echo Package install failed. Check your internet, then run Repair.bat again. & pause & exit /b 1)
+if exist .venv rmdir /s /q .venv
 
 echo [3/3] Getting the AI model (about 9 GB, skipped if you already have it)...
 set "OLLAMA=%LocalAppData%\Programs\Ollama\ollama.exe"
@@ -22,6 +26,6 @@ if not exist "%OLLAMA%" set "OLLAMA=ollama"
 "%OLLAMA%" pull qwen3:14b || echo   Not downloaded now. The app will fetch it the first time.
 
 echo.
-echo Done. This window closes in a few seconds.
-timeout /t 5 >nul
+echo Done.
+if "%~1"=="setup" (timeout /t 4 >nul) else pause
 exit /b 0

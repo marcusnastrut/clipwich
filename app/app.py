@@ -3,7 +3,7 @@ import json, mimetypes, os, queue, re, secrets, subprocess, sys, tempfile, threa
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
-import core, groq, music, post, recheck, stats, twitch
+import core, groq, music, post, recheck, space, stats, twitch
 from downloads import Queue
 
 core.prepare()
@@ -179,13 +179,13 @@ def library():
     files = sorted(core.CLIPS.rglob("*.mp4"), key=lambda p: -p.stat().st_mtime)[:200]
     checked = recheck.results()
     return [{"posted": post.posted(p), "check": checked.get(str(p)), "path": str(p), "name": p.stem, "source": p.parent.name, "size": p.stat().st_size,
-             "thumb": str(p.with_suffix(".jpg")) if p.with_suffix(".jpg").exists() else "",
+             "music": music.name_of(p), "made": p.stat().st_mtime, "thumb": str(p.with_suffix(".jpg")) if p.with_suffix(".jpg").exists() else "",
              "post": p.with_suffix(".txt").read_text(encoding="utf-8") if p.with_suffix(".txt").exists() else p.stem} for p in files]
 
 
 def allowed(path):
     path = Path(path).resolve()
-    return path in opened or any(path.is_relative_to(d.resolve()) for d in (core.DOWNLOADS, core.CLIPS, core.PROJECTS, music.BUILT_IN, music.OWN))
+    return path in opened or any(path.is_relative_to(d.resolve()) for d in (core.DOWNLOADS, core.CLIPS, core.PROJECTS, music.BUILT_IN, music.OWN, music.SOUND))
 
 
 def frame(video, at):
@@ -238,7 +238,7 @@ def who_to_clip(b):
 def read_stats(b):
     names = {"youtube": stats.account(b.get("youtube", "")), "tiktok": stats.account(b.get("tiktok", ""))}
     change_settings({"yt_name": names["youtube"], "tt_name": names["tiktok"]})
-    return stats.refresh(names)
+    return {**stats.refresh(names), "names": names}
 
 
 def open_video_page(b):
@@ -273,6 +273,18 @@ def post_open(b):
     show_in_folder(clip)
 
 
+def not_being_made(clip):
+    """A clip that is being made again would be overwritten a moment later."""
+    if clipper.busy() and clipper.state["kind"] in ("recheck", "export"):
+        raise ValueError("Clips are being made right now. Wait until that's done.")
+    return clip
+
+
+def pages(folder):
+    """The window's own files, by name, so nothing else can be asked for."""
+    return {f"/{p.name}": p for p in folder.iterdir() if p.suffix in (".css", ".js", ".woff")}
+
+
 def do_recheck(b):
     paths = b.get("paths") or []
     if any(not Path(p).resolve().is_relative_to(core.CLIPS.resolve()) or not Path(p).is_file() for p in paths):
@@ -284,6 +296,16 @@ def do_recheck(b):
     clipper.add("recheck", paths=paths, every=bool(b.get("every")))
 
 
+def delete_stream(b):
+    path = Path(b["path"]).resolve()
+    if clipper.busy():
+        raise ValueError("Clipwich is working. Delete streams when it's done.")
+    space.delete_stream(path)
+    if clipper.current and Path(clipper.current).resolve() == path:
+        clipper.current = ""
+        clipper.rev += 1
+
+
 ACTIONS = {
     "recheck": do_recheck,
     "twitch_key": lambda b: twitch.save_key(str(b.get("id", "")), str(b.get("secret", ""))),
@@ -292,9 +314,16 @@ ACTIONS = {
     "hot_clips": lambda b: twitch.clips(b["who"], b.get("period", "day")),
     "hot_watch": lambda b: bool(webbrowser.open(twitch.clip_page(b["url"]))),
     "clip_this": clip_this,
-    "track": lambda b: str(music.tracks(b["mood"])[int(b["at"]) % len(music.tracks(b["mood"]))]) if b.get("mood") in music.MOODS else None,
+    "tracks": lambda b: music.catalog(),
+    "clip_music": lambda b: music.details(own_clip(b)),
+    "clip_music_save": lambda b: music.change(not_being_made(own_clip(b)), b.get("mix")),
+    "space": lambda b: space.report(),
+    "space_clean": lambda b: space.clean(),
+    "delete_stream": delete_stream,
+    "delete_clip": lambda b: space.delete_clip(not_being_made(own_clip(b))),
     "music_folder": lambda b: music.prepare() or show_in_folder(music.OWN),
     "who_to_clip": who_to_clip,
+    "live_viewers": lambda b: twitch.viewers(b["ids"]),
     "my_stats": lambda b: stats.mine(),
     "read_stats": read_stats,
     "open_video_page": open_video_page,
@@ -321,11 +350,15 @@ ACTIONS = {
     "groq_page": lambda b: bool(webbrowser.open(groq.KEYS_PAGE)),
     "library": lambda b: library(),
     "show": lambda b: show_in_folder(b["path"]) if allowed(b["path"]) else None,
-    "folder": lambda b: show_in_folder({"clips": core.CLIPS, "downloads": core.DOWNLOADS, "old": recheck.OLD if recheck.OLD.exists() else core.VIDEOS}[b["which"]]),
+    "folder": lambda b: show_in_folder({"clips": core.CLIPS, "downloads": core.DOWNLOADS}[b["which"]]),
     "update": lambda b: update_downloader(True),
     "check": lambda b: clipper.add("check"),
     "donate": lambda b: webbrowser.open(core.about()["donate"]) if core.about()["donate"] else None,   # the page comes from about.json, never from the window
 }
+
+
+UI = core.HERE / "ui"
+PAGES = pages(UI)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -358,13 +391,16 @@ class Handler(BaseHTTPRequestHandler):
             if not self.trusted(q.get("t") or self.headers.get("X-Token")):
                 return self.reply(403, b"Open Clipwich from its shortcut.", "text/plain")
             if url.path == "/":
-                page = (core.HERE / "ui.html").read_text(encoding="utf-8").replace("__TOKEN__", TOKEN)
+                page = (UI / "index.html").read_text(encoding="utf-8").replace("__TOKEN__", TOKEN)
                 return self.reply(200, page.encode(), "text/html; charset=utf-8")
             if url.path == "/state":
                 last_seen = time.time()
                 return self.json({"downloads": downloads.items, "job": clipper.state, "queued": clipper.jobs.qsize(), "rev": clipper.rev,
                                   "video": clipper.current, "settings": settings, "groq": bool(groq.key()), "twitch": twitch.ready(), "update": update,
                                   "about": {**core.about(), "version": core.VERSION, "donate": bool(core.about()["donate"])}})
+            if url.path in PAGES:
+                kind = {".css": "text/css", ".js": "text/javascript", ".woff": "font/woff"}[PAGES[url.path].suffix]
+                return self.reply(200, PAGES[url.path].read_bytes(), kind + "; charset=utf-8" * (kind != "font/woff"))
             if url.path == "/media" and allowed(q.get("path", "")):
                 return self.media(Path(q["path"]))
             self.reply(404, b"Not found", "text/plain")

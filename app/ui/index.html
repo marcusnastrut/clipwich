@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Clipwich</title>
+<meta name="referrer" content="no-referrer">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><path d='M9 25C4 22 5 10 16 10h32c11 0 12 12 7 15v5H9z' fill='%23d98f3d'/><path d='M13 23c-4-3-2-9 4-9h30c6 0 8 6 4 9v4H13z' fill='%23f7d9a0'/><path d='M6 31h52l-4 5-5-3-6 4-6-4-6 4-6-4-6 4-6-4-4 3z' fill='%236fbf5b'/><path d='M9 40h46v7c0 5-3 8-8 8H17c-5 0-8-3-8-8z' fill='%23d98f3d'/><path d='M13 43h38v3c0 3-2 5-5 5H18c-3 0-5-2-5-5z' fill='%23f7d9a0'/><path d='M8 36h48v4l-7 0-6 6-6-6H8z' fill='%23ffc02e'/><path d='M24 17.500v28L46 31.500z' fill='%231b1d20' stroke='%23fff' stroke-width='3' stroke-linejoin='round'/></svg>">
+<style>@font-face{font-family:"Deli";src:url("/deli.woff?t=__TOKEN__") format("woff")}</style>
+<link rel="stylesheet" href="/style.css?t=__TOKEN__"></head><body>
+<header><span class="name"><svg width='34' height='34' aria-hidden='true' xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><path d="M9 25C4 22 5 10 16 10h32c11 0 12 12 7 15v5H9z" fill="#d98f3d"/><path d="M13 23c-4-3-2-9 4-9h30c6 0 8 6 4 9v4H13z" fill="#f7d9a0"/><path d="M6 31h52l-4 5-5-3-6 4-6-4-6 4-6-4-6 4-6-4-4 3z" fill="#6fbf5b"/><path d="M9 40h46v7c0 5-3 8-8 8H17c-5 0-8-3-8-8z" fill="#d98f3d"/><path d="M13 43h38v3c0 3-2 5-5 5H18c-3 0-5-2-5-5z" fill="#f7d9a0"/><path d="M8 36h48v4l-7 0-6 6-6-6H8z" fill="#ffc02e"/><path d="M24 17.500v28L46 31.500z" fill="#1b1d20" stroke="#fff" stroke-width="3" stroke-linejoin="round"/></svg>Clipwich</span>
+<div role="tablist" aria-orientation="vertical"><i id="slice" aria-hidden="true"></i><button class="tab" role="tab" data-tab="trending">Trending</button><button class="tab" role="tab" data-tab="download">Download<span class="count" id="dlcount" hidden></span></button><button class="tab" role="tab" data-tab="clip">Clip</button><button class="tab" role="tab" data-tab="library">Library</button><button class="tab" role="tab" data-tab="analysis">Analysis</button><button class="tab" role="tab" data-tab="settings">Settings</button></div>
+<div class="right"><div id="work" hidden><svg viewBox="0 0 84 74" role="img" aria-label="Progress"><path d="M4 66h76" stroke="#34493e" stroke-width="3" stroke-linecap="round"/><g data-at="0"><path d="M10 52h64v4c0 5-4 8-9 8H19c-5 0-9-3-9-8z" fill="#d98f3d"/><path d="M15 54h54v1c0 3-2 5-6 5H21c-4 0-6-2-6-5z" fill="#f7d9a0"/></g><g data-at="20"><path d="M9 45h66v5H54l-8 6-8-6H9z" fill="#ffc02e"/></g><g data-at="40"><path d="M11 38h62v6H11z" fill="#ec6a52"/><path d="M11 38h62v2H11z" fill="#ff8a75"/></g><g data-at="60"><path d="M5 31h74l-5 6-7-4-8 5-8-5-8 5-8-5-8 5-8-5-7 4z" fill="#6fbf5b"/></g><g data-at="80"><path d="M10 26C4 22 6 9 19 9h46c13 0 15 13 9 17v4H10z" fill="#d98f3d"/><path d="M15 24c-5-3-3-11 5-11h44c8 0 10 8 5 11v2H15z" fill="#f7d9a0"/></g><g data-at="99"><path d="M42 2v16" stroke="#f7eedb" stroke-width="2.500" stroke-linecap="round"/><circle cx="42" cy="4" r="4" fill="#8fd97c"/></g></svg><span id="worktext"></span><div class="track"><i id="workbar"></i></div><button class="quiet" id="cancel">Cancel</button></div><button class="quiet support" id="support" hidden title="Opens the donation page in your browser">&#9829; Support</button><div id="version"></div></div></header>
+<main>
+<section id="trending" hidden><div class="row"><h1>Trending on Twitch</h1><button class="quiet push" id="keyoff" hidden>Remove Twitch key</button></div>
+  <div id="keybox"><p>See who is popular right now and which moments viewers clipped the most. Twitch asks everyone to use their own key. It's free and takes about two minutes.</p>
+    <ol><li>Open the Twitch page and sign in. Twitch may ask you to turn on two-step sign-in first.</li><li>Name: anything that isn't taken. OAuth Redirect URL: <b>http://localhost</b>. Category: <b>Application Integration</b>. Client Type: <b>Confidential</b>.</li><li>Create it, open it with Manage, and copy the Client ID. Press New Secret and copy that too.</li></ol>
+    <div><button id="twpage">Open the Twitch page</button></div>
+    <label class="field"><span>Client ID</span><input type="text" id="twid" autocomplete="off" spellcheck="false"></label><label class="field"><span>Client Secret</span><input type="password" id="twsecret" autocomplete="off"></label>
+    <div class="row"><button class="go" id="twsave">Connect</button><span class="hint">Both stay on this computer.</span></div></div>
+  <div id="hotbox" hidden><div class="hotbar">
+      <label class="field"><span>Language</span><select id="hlang"><option value="">All</option><option value="en">English</option><option value="fr">French</option><option value="es">Spanish</option><option value="de">German</option><option value="pt">Portuguese</option><option value="it">Italian</option><option value="ru">Russian</option><option value="ja">Japanese</option><option value="ko">Korean</option></select></label>
+      <label class="field"><span>Game</span><select id="hgame"><option value="">All games</option></select></label>
+      <label class="field"><span>Find a streamer</span><input type="text" id="hsearch" placeholder="jynxzi"></label><button id="hrefresh">Refresh</button></div>
+    <div class="hot"><div><h2 id="topstitle">Most viewers now</h2><div id="tops" style="margin-top:8px"></div></div>
+      <div><div class="row"><h2 id="hotstitle">Most watched clips</h2><select id="hperiod" class="push" style="width:auto" aria-label="From when"><option value="day">Last 24 hours</option><option value="week">Last 7 days</option><option value="month">Last 30 days</option></select></div><p class="hint" id="hothint" role="status"></p><div id="hots"></div></div></div></div></section>
+<section id="download">
+  <h1>Download</h1><p class="hint">Paste YouTube, Shorts, Twitch or Instagram Reels links. One per line for several at once.</p>
+  <div class="paste"><textarea id="links" aria-label="Links" placeholder="https://www.twitch.tv/videos/…"></textarea><button class="go" id="get">Download</button></div>
+  <div class="options">
+    <label class="field"><span>Quality</span><select data-set="quality"><option value="1080">1080p</option><option value="1440">1440p</option><option value="best">Best available</option><option value="720">720p (fastest)</option></select></label>
+    <label class="field"><span>When it's done</span><select data-set="after"><option value="nothing">Just keep the video</option><option value="find">Find moments</option><option value="export">Find moments and export</option></select></label>
+    <label class="field part"><span>Only from</span><input type="text" id="from" placeholder="0:00:00"></label>
+    <label class="field part"><span>to</span><input type="text" id="to" placeholder="end"></label>
+    <button class="quiet push" id="dlfolder">Open downloads folder</button>
+  </div>
+  <div id="dls"></div><p class="hint" id="nodls">Nothing downloaded yet. For a long stream, fill in "Only from" and "to" to fetch just that part.</p>
+</section>
+<section id="clip" hidden>
+  <div class="empty" id="noclip"><h1>Open a video to clip</h1><p class="hint">Pick a stream or video from your computer, or fetch one in the Download tab first.</p><div class="row"><button class="go" data-pick>Open video</button><button data-go="download">Go to Download</button></div></div>
+  <div id="bench" hidden style="display:grid;gap:14px">
+    <div class="row"><h1 id="vname" style="font-size:20px;overflow-wrap:anywhere;flex:1;min-width:0"></h1><button data-pick>Open another video</button></div>
+    <div class="findbar">
+      <label class="field"><span>Look for</span><select data-set="look_for"><option>Everything</option><option>Funny</option><option>Angry</option><option>Emotional</option><option>Exciting</option><option>Hot takes</option><option>Useful</option></select></label>
+      <label class="field"><span>Or describe it yourself</span><input type="text" data-set="custom" placeholder="when he loses the boss fight"></label>
+      <label class="field"><span>Clip length</span><select data-set="length"><option value="15-30">15–30 s</option><option value="30-60">30–60 s</option><option value="60-90">60–90 s</option></select></label>
+      <label class="field"><span>How many</span><select data-set="count"><option value="0">All good ones</option><option>3</option><option>6</option><option>10</option><option>20</option></select></label>
+      <button class="go" id="find">Find moments</button>
+    </div>
+    <p class="err" id="joberr" hidden></p><p class="hint" id="note" hidden></p>
+    <div><div id="strip" title="Click to jump"><canvas></canvas><div id="segs"></div><div id="head"></div></div><div class="ends num"><span>0:00:00</span><span id="total"></span></div></div>
+    <div class="bench">
+      <div><video id="player" controls preload="metadata"></video><p class="hint" id="noplay" hidden style="margin-top:8px">This file type can't be previewed here. Finding and exporting still work.</p>
+        <div id="edit" hidden><div class="trim">
+          <label class="field"><span>Starts</span><div class="row"><input type="text" class="num" id="start"><button id="setstart">Set to now</button></div></label>
+          <label class="field"><span>Ends</span><div class="row"><input type="text" class="num" id="end"><button id="setend">Set to now</button></div></label>
+          <label class="field"><span>Post title</span><input type="text" id="title"></label>
+          <label class="field"><span>Text on screen</span><input type="text" id="hooktext"></label>
+          <div class="field wide"><span>Music</span><button id="music" class="musicbtn"><span class="eq" aria-hidden="true"><i></i><i></i><i></i></span><span id="musicname"></span><span class="hint">Change</span></button></div></div>
+        </div></div>
+      <div><div class="row" style="margin-bottom:6px"><h2 id="mcount">Moments</h2><button class="quiet push" id="all">Tick all</button><button class="quiet" id="none">Untick all</button></div>
+        <div id="list"></div><p class="hint" id="nomoments">Moments show up here and on the strip above. Each one can be trimmed before you export it.</p></div>
+    </div>
+    <div class="look">
+      <label class="field"><span>Framing</span><select data-set="layout"><option value="follow">Follow the face</option><option value="facecam">Face cam on top</option><option value="blur">Blurred background</option></select></label>
+      <label class="field"><span>Shape</span><select data-set="shape"><option value="9:16">Vertical 9:16</option><option value="1:1">Square 1:1</option><option value="16:9">Wide 16:9</option></select></label>
+      <label class="field"><span>Captions</span><select data-set="captions"><option value="highlight">Word highlight</option><option value="plain">Plain</option><option value="box">Boxed</option><option value="none">Off</option></select></label>
+      <label class="field"><span>Highlight color</span><select data-set="color"><option value="yellow">Yellow</option><option value="green">Green</option><option value="cyan">Cyan</option><option value="pink">Pink</option><option value="orange">Orange</option></select></label>
+      <label class="field"><span>Caption position</span><select data-set="position"><option value="low">Low</option><option value="middle">Middle</option><option value="high">High</option></select></label>
+      <label class="field"><span>Text on screen</span><span class="row tick"><input type="checkbox" data-set="hook"> Show at start</span></label>
+      <label class="field"><span>Fix misheard words</span><input type="text" data-set="fixes" placeholder="Chad = chat, Jinxy = Jynxzi" title="wrong = right, separated by commas"></label>
+      <div class="field"><span>Face cam</span><button id="cam">Mark face cam</button></div>
+      <label class="field"><span>AI face tracking</span><span class="row tick"><input type="checkbox" data-set="track"> Follow the cam</span></label>
+      <label class="field"><span>Two or more voices</span><span class="row tick"><input type="checkbox" data-set="voices"> Separate captions</span></label>
+      <label class="field"><span>Background music</span><select data-set="music"><option value="fit">Where it fits</option><option value="off">Off</option></select></label>
+      <label class="field"><span>Music volume <span class="num" id="mvtext"></span></span><input type="range" min="0" max="100" step="5" data-set="music_volume" id="mv"></label>
+    </div>
+    <div class="row foot"><button class="go" id="export" style="font-size:16px;padding:10px 22px">Export clips</button><span class="hint" id="footnote"></span></div>
+  </div>
+</section>
+<section id="library" hidden><div class="row"><h1>Library</h1><select id="show" class="push" style="width:auto" aria-label="Which clips to show"><option value="all">All clips</option><option value="left">Not posted yet</option></select><button id="clipfolder">Open clips folder</button></div><div class="recheck" id="recheckbox"><div class="row"><button class="go" id="recheck">Recheck all captions</button><label><input type="checkbox" id="every"> Make every clip again, even if its words are right</label></div>
+  <p class="hint">Listens to every finished clip and fixes the ones with wrong captions. If a stream is gone, only the seconds that are needed are downloaded. The fixed clip replaces the old one, so nothing is stored twice.</p><p id="recheckresult" role="status" hidden></p></div><p class="hint" id="noclips" style="margin-top:14px">Exported clips show up here, ready to post.</p><div id="grid"></div></section>
+<section id="analysis" hidden><div class="row"><h1>Analysis</h1><span class="live" id="live" hidden><i></i><span id="livetext"></span></span></div>
+  <div class="view"><button data-view="who" aria-pressed="true">Who to clip</button><button data-view="mine" aria-pressed="false">Your clips</button></div>
+  <div id="vwho"><p id="annokey">This needs your Twitch key. <button class="quiet" data-go="trending">Add it under Trending</button></p>
+    <div id="anbox" hidden><div class="anbar"><label class="field"><span>Language</span><select id="alang"></select></label><label class="field"><span>Game</span><select id="agame"><option value="">All games</option></select></label>
+      <label class="field"><span>Order by</span><select id="aorder"><option value="views">Most clip views this week</option><option value="change">Growing fastest</option><option value="per">Most clip views per viewer</option></select></label><button id="arefresh">Refresh now</button></div>
+      <div class="pick" id="pick" hidden></div><p class="hint" id="anhint" role="status" style="margin-top:16px"></p>
+      <table id="antable" hidden><thead><tr><th>Streamer</th><th class="r hide">Viewers now</th><th id="anwhat" style="width:38%">Clip views, last 7 days</th><th class="r">Against the week before</th><th></th></tr></thead><tbody></tbody></table>
+      <p class="hint" id="annote" hidden style="margin-top:14px;max-width:75ch">Counts the 20 most watched clips of each of the 20 biggest live streams. "Per viewer" shows small channels whose clips travel far.</p></div></div>
+  <div id="vmine" hidden><div class="anbar" style="grid-template-columns:220px 220px auto"><label class="field"><span>YouTube name</span><input type="text" id="yname" placeholder="@name"></label><label class="field"><span>TikTok name</span><input type="text" id="tname" placeholder="@name"></label><button class="go" id="mread">Read my views</button></div>
+    <p class="hint" id="mhint" role="status" style="margin-top:12px">Reads the view counts from your public pages. No password needed.</p>
+    <div id="mbox" hidden><div class="figs" id="figs"></div><div class="charts"><div><div class="row"><h2>Views over time</h2><div class="view small push"><button data-span="hours" aria-pressed="true">Last 48 hours</button><button data-span="days" aria-pressed="false">All days</button></div></div><div id="growth"></div></div><div><h2>Typical views per streamer</h2><div id="by"></div></div></div>
+      <h2>Your most watched clips</h2><table id="mtable"><thead><tr><th>Clip</th><th class="hide">Streamer</th><th>Site</th><th class="r">Today</th><th class="r">Views</th></tr></thead><tbody></tbody></table></div></div></section>
+<section id="settings" hidden><h1>Settings</h1>
+  <div class="set"><h2>Downloads</h2>
+    <label class="field"><span>Pieces fetched at the same time</span><select data-set="connections"><option>8</option><option>16</option><option>32</option></select></label><p class="hint">More pieces can be faster. If a site starts refusing downloads, choose 8.</p>
+    <label class="field"><span>Use my sign-in from</span><select data-set="browser"><option value="none">No browser</option><option value="firefox">Firefox</option><option value="edge">Edge</option><option value="chrome">Chrome</option></select></label><p class="hint">Only needed when a video asks for an account, as many Instagram Reels do. Firefox works most reliably on Windows.</p>
+    <div class="row"><button id="update">Update downloader</button><span class="hint" id="updatetext"></span></div></div>
+  <div class="set"><h2>Finding moments</h2>
+    <label class="field"><span>AI model</span><select data-set="model"><option value="qwen3:14b">Qwen3 14B, recommended for your card</option><option value="qwen3.5:9b">Qwen3.5 9B, newer and smaller</option><option value="gpt-oss:20b">GPT-OSS 20B, tight fit</option></select></label>
+    <label class="field"><span>Speech recognition</span><select data-set="whisper"><option value="large-v3-turbo">Best</option><option value="medium">Medium</option><option value="small">Fastest</option></select></label></div>
+  <div class="set"><h2>Titles and descriptions</h2>
+    <label class="field"><span>Written by</span><select data-set="writer" id="writer"><option value="local">The AI on this computer</option><option value="groq">GPT-OSS 120B at Groq, writes better</option></select></label>
+    <p class="hint">The one at Groq is much bigger and free with your own key. It gets the words said in that clip, the working title and the streamer's name, never the video. Swear words are filtered out either way.</p></div>
+  <div class="set"><h2>Groq key (optional)</h2>
+    <p class="hint">For the writer above, and as a backup when the models on this computer can't make out part of the speech. For that, only the sound of that part is sent.</p>
+    <label class="field"><span>Groq key</span><input type="password" id="groqkey" autocomplete="off" spellcheck="false"></label>
+    <div class="row"><button id="groqsave">Test and save</button><button id="groqpage">Get a free key</button><button class="quiet" id="groqoff" hidden>Remove key</button><span class="hint" id="groqtext" role="status"></span></div></div>
+  <div class="set" id="space"><h2>Space on this computer</h2><p class="hint" id="spacehint">Looking...</p><div id="spacebar" class="spacebar" hidden></div><div id="spacekey" class="spacekey"></div>
+    <div class="row"><button id="spaceclean" hidden></button></div><div id="streams"></div></div>
+  <div class="set"><h2>Window</h2><label class="row"><input type="checkbox" data-set="motion"> Animations</label></div>
+  <div class="set"><h2>About</h2><p id="abouttext" class="hint"></p><div class="row"><button id="supportbtn" hidden>&#9829; Support the project</button></div></div>
+  <div class="set"><div class="row"><h2>If something isn't working</h2><button class="push" id="check">Check everything</button></div><pre id="log">The log of the last job shows here.</pre></div>
+</section></main>
+<dialog id="camdlg"><h2>Mark the face cam</h2><p class="hint">Drag a box around the streamer. It goes on top of each clip.</p><div id="shot"><img draggable="false" alt="Picture from the video"><div id="box" hidden></div></div><div class="row"><button class="go" id="camsave" disabled>Use this box</button><button id="camauto">Find it for me</button><button class="quiet push" id="camclose">Close</button></div></dialog>
+<dialog id="post"><div class="row"><h2>Post this clip</h2><button class="quiet push" id="postclose">Close</button></div>
+  <div class="two"><video id="postvideo" controls></video><div>
+    <div class="pair"><label class="field"><span>Streamer in this clip</span><input type="text" id="streamer" maxlength="60"></label><label class="field"><span>Your channel name</span><input type="text" id="channel" maxlength="60"></label></div>
+    <div class="row" style="margin:14px 0 8px"><h2>Title ideas</h2><button class="push" id="newideas">Suggest texts</button></div><p class="hint" id="ideahint" role="status"></p><div id="ideas"></div><p class="hint" id="byline" style="margin-top:8px"></p>
+    <div class="site"><h2>YouTube Shorts</h2>
+      <label class="field"><span>Title <span id="titlecount"></span></span><input type="text" id="yttitle" maxlength="100"></label>
+      <label class="field"><span>Description</span><textarea id="ytdesc" rows="7"></textarea></label>
+      <div class="row"><button class="go" id="ytopen">Open YouTube and copy title</button><button id="ytcopy">Copy description</button><label class="done push"><input type="checkbox" id="ytdone"> Posted</label></div></div>
+    <div class="site"><h2>TikTok</h2>
+      <label class="field"><span>Caption</span><textarea id="ttcap" rows="3"></textarea></label>
+      <div class="row"><button class="go" id="ttopen">Open TikTok and copy caption</button><label class="done push"><input type="checkbox" id="ttdone"> Posted</label></div></div>
+    <p class="hint" style="margin-top:14px">The upload page opens in your browser and the clip is shown in its folder. Drag it onto the page, paste the text and publish.</p>
+  </div></div></dialog>
+<dialog id="mixer"><div class="row"><h2 id="mixtitle">Music</h2><button class="quiet push" id="mixclose">Close</button></div>
+  <div class="mix"><div><video id="mixvideo" playsinline></video><button id="mixplay" class="go" style="width:100%;margin-top:10px">Play</button></div>
+    <div class="mixr"><div id="mixtracks" role="radiogroup" aria-label="Track"></div>
+      <div id="mixset"><div class="pair"><label class="field"><span>Volume <b class="num" id="mixvoltext"></b></span><input type="range" id="mixvol" min="0" max="100" step="1"></label>
+        <label class="field"><span>Start the song at <b class="num" id="mixofftext"></b></span><input type="range" id="mixoff" min="0" max="60" step="0.5"></label></div>
+        <label class="row" style="margin-top:12px"><input type="checkbox" id="mixduck"> Turn it down while somebody talks</label>
+        <div class="field" style="margin-top:14px"><span>Where the music plays <b class="num" id="mixrange"></b></span><div id="lane"><div id="lanebed"><button class="grip" id="gripa" aria-label="Music starts here"></button><button class="grip" id="gripb" aria-label="Music stops here"></button></div><div id="lanehead"></div></div></div></div>
+      <p class="hint" id="mixnote"></p>
+      <div class="row"><button class="go" id="mixsave">Save</button><button id="mixauto" class="quiet">Use the automatic choice</button><button id="mymusic" class="quiet push">Add your own music</button></div></div></div></dialog>
+<dialog id="ask"><h2 id="asktitle"></h2><p class="hint" id="asktext" style="margin:8px 0 18px;max-width:52ch"></p><div class="row"><button id="askyes" class="go"></button><button id="askno">Cancel</button></div></dialog>
+<div id="tip" hidden></div>
+<dialog id="play"><video controls></video><div class="row" style="margin-top:12px"><button class="push" onclick="this.closest('dialog').close()">Close</button></div></dialog>
+<div id="toast" role="status" hidden></div>
+<script>const T="__TOKEN__"</script><script src="/app.js?t=__TOKEN__"></script></body></html>

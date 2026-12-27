@@ -4,7 +4,7 @@ import json, os, re, shutil, subprocess, sys, tempfile, threading, time, urllib.
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from pathlib import Path
-import core, groq
+import core, groq, music, polite
 from core import run
 
 os.environ.setdefault("OPENCV_LOG_LEVEL", "SILENT")
@@ -98,7 +98,7 @@ def loudness(wav):
 # ------------------------------------------------------------------ speech to text
 def adopt_old_whisper():
     """Reuse whisper and its models from an earlier version's folder."""
-    for base in (core.HERE.parent, core.HERE.parent.parent):
+    for base in (core.HERE.parents[1], core.HERE.parents[2]):
         for old in [*base.glob("*/whisper"), *base.glob("*/*/whisper")]:
             if old.is_dir() and any(old.rglob("whisper-cli.exe")):
                 log(f"Reusing whisper from {old}")
@@ -450,7 +450,7 @@ def ready_ollama(model):
     except OSError:
         exe = shutil.which("ollama") or Path(os.getenv("LOCALAPPDATA", "")) / "Programs/Ollama/ollama.exe"
         if not Path(exe).exists():
-            raise RuntimeError("Ollama isn't installed. Run setup.bat again.")
+            raise RuntimeError("Ollama isn't installed. Run Repair in the Clipwich folder.")
         tell(0, "Starting the AI")
         subprocess.Popen([str(exe), "serve"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                          creationflags=core.NOWIN | getattr(subprocess, "DETACHED_PROCESS", 0) if core.WINDOWS else 0)
@@ -487,7 +487,7 @@ def ask(model, lines, want, length):
         "type": "array", "items": {"type": "object", "required": list(props), "properties": props}}}}
     prompt = (f"Find up to 8 of the {want} moments in this video transcript, for TikTok, Reels and Shorts. Each must make sense "
               f"on its own and last {length[0]}-{length[1]} seconds, so it spans several lines. Start on a strong hook and end on a "
-              "finished sentence. [LOUD] marks shouting or laughter, often a good reaction. title = short post title. "
+              "finished sentence. [LOUD] marks shouting or laughter, often a good reaction. title = short post title without swear words. "
               f"hook = {HOOK} Write title and hook in the transcript's language. "
               "mood = quiet background music that would help: warm for heartfelt moments, calm for stories and thoughts, tense for a slow "
               "build-up, playful for a silly story, none for shouting, fast talk, quick jokes and most gaming reactions. "
@@ -506,19 +506,32 @@ def new_words(model, text):
     ready_ollama(model)
     body = {"model": model, "stream": False, "think": "low" if model.startswith("gpt-oss") else False, "keep_alive": "10m",
             "format": {"type": "object", "required": list(props), "properties": props}, "options": {"num_ctx": 4096, "temperature": 0.2},
-            "messages": [{"role": "user", "content": "This is said in a short gaming clip. Write title = a short post title, and hook = "
+            "messages": [{"role": "user", "content": "This is said in a short gaming clip. Write title = a short post title without swear words, and hook = "
                           + HOOK + " Use only what really happens, in the same language.\n\n" + text}]}
     with ollama("/api/chat", body, 300) as r:
         got = json.loads(json.load(r)["message"]["content"])
     return str(got["title"]).strip()[:100], str(got["hook"]).strip()[:60]
 
 
+def weak(hook, text):
+    """Why an opening text shouldn't be used as it is, or nothing."""
+    plain = lambda t: " ".join(re.sub(r"[^\w ]", " ", t.lower().replace("'", "")).split())
+    h = plain(hook)
+    if not h:
+        return "empty"
+    if polite.rude(hook):
+        return "rude"
+    if len(h.split()) >= 3 and f" {h} " in f" {plain(text)} ":
+        return "only a quote"                           # quotes are where misheard words end up on screen
+    return ""
+
+
 def better_hooks(model, clips, heard):
-    """Write an opening text again when it is rude, or just a quote that nobody understands without the stream."""
-    import music
+    """Titles without swearing. An opening text that is rude, or a quote that nobody understands without the stream, is written again."""
     for c in clips:
         text = " ".join(x["text"] for x in heard["sentences"] if c["start"] - 0.5 <= x["start"] < c["end"])
-        if not text or not (why := music.weak(c.get("hook", ""), text)):
+        c["title"] = polite.first(c.get("title", ""), c.get("hook", ""), text[:60])
+        if not text or not (why := weak(c.get("hook", ""), text)):
             continue
         try:
             with timed("writing better opening texts"):
@@ -526,8 +539,8 @@ def better_hooks(model, clips, heard):
         except (OSError, RuntimeError, ValueError, KeyError, TypeError, SystemExit) as e:
             log(f"Couldn't write a better opening text: {type(e).__name__} {str(e)[:100]}")
             hook = ""
-        if music.weak(hook, text) in ("empty", "rude"):    # a second quote is still better than nothing
-            hook = next((t for t in (c.get("title", ""), "Wait for it") if not music.RUDE.search(t) and t), "Wait for it")[:60]
+        if weak(hook, text) in ("empty", "rude"):          # a second quote is still better than nothing
+            hook = polite.first(hook, c["title"])[:60]
         log(f"Opening text was {why}, now: {hook}")
         c["hook"] = hook
 
@@ -900,30 +913,32 @@ def render(video, words, clip, out, s, facecam, encoder, size):
             full = "sendcmd=f=moves.txt," + graph
         length = end - begin
 
-        def make(track):
-            sound = ["-af", f"loudnorm=I=-14:TP=-1.5,afade=t=out:st={max(length - 0.3, 0)}:d=0.3"]
-            if track:
-                import music
-                sound = ["-filter_complex", music.mix(s.get("music_level", "normal"), length), "-map", "0:v:0", "-map", "[sound]"]
+        dry = out.with_suffix(".dry.m4a")
+
+        def make(mix):
+            sound, extra, second = ["-af", f"loudnorm=I=-14:TP=-1.5,afade=t=out:st={max(length - 0.3, 0)}:d=0.3"], [], []
+            if mix:
+                sound, extra = ["-filter_complex", music.graph(mix, length), "-map", "0:v:0", "-map", "[sound]"], music.arguments(mix)
+                second = ["-map", "[dry]", "-t", length, "-c:a", "aac", "-b:a", "192k", dry.resolve()]      # its own sound, to change the music later
             return run(["ffmpeg", "-y", "-loglevel", "error", "-ss", begin, "-i", video.resolve(),
-                     *(["-stream_loop", "-1", "-i", track.resolve()] if track else []), "-t", length,
+                     *extra, "-t", length,
                      "-vf", full + ",ass=subs.ass", *sound, "-ar", "48000", "-c:v", encoder, *QUALITY[encoder], "-pix_fmt", "yuv420p", "-movflags", "+faststart",
-                     "-c:a", "aac", "-b:a", "192k", out.resolve()], cwd=tmp)
-        track, why = None, ""
+                     "-c:a", "aac", "-b:a", "192k", out.resolve(), *second], cwd=tmp)
+        mix, why = None, ""
         try:
-            import music
-            track, why = music.choose(clip, s, video, words)
+            mix, why = music.choose(clip, s, video, words)
         except Exception as e:                         # a clip without music is better than no clip
             log(f"Couldn't choose music: {type(e).__name__} {str(e)[:120]}")
         with timed("making the video"):
-            r = make(track)
-            if r.returncode and track:
-                log(f"{track.name} couldn't be added, making this clip without music")
-                track = None
+            r = make(mix)
+            if r.returncode and mix:
+                log("The music couldn't be added, making this clip without it")
+                mix = None
+                dry.unlink(missing_ok=True)
                 r = make(None)
-        clip["track"] = str(track) if track else ""
-        if track:
-            log(f"Music: {track.stem}")
+        clip["mix"] = mix
+        if mix:
+            log(f"Music: {mix['track'].split(':', 1)[1]}")
         elif why:
             log(f"No music: {why}")
     if r.returncode:
@@ -974,6 +989,8 @@ def export(job):
         try:
             render(video, words, clip, out, s, facecam, encoder, (w, h))
             save_recipe(out, video, words, clip, s, facecam)
+            music.store(out, clip["mix"], out.with_suffix(".dry.m4a"))
+            out.with_suffix(".dry.m4a").unlink(missing_ok=True)
             log(f"Saved {out.name}")
         except Exception as e:
             failed += 1
@@ -999,9 +1016,9 @@ def check(job):
     def line(name, ok, detail=""):
         log(f"{'OK     ' if ok else 'PROBLEM'}  {name}  {detail}")
     for name, tool in (("FFmpeg", "ffmpeg"), ("FFprobe", "ffprobe"), ("Deno, for YouTube", "deno")):
-        line(name, bool(shutil.which(tool)), shutil.which(tool) or "missing, run setup.bat")
+        line(name, bool(shutil.which(tool)), shutil.which(tool) or "missing, run Repair in the Clipwich folder")
     r = run([core.PYTHON, "-m", "yt_dlp", "--version"])
-    line("Downloader", r.returncode == 0, r.stdout.strip() or "missing, run setup.bat")
+    line("Downloader", r.returncode == 0, r.stdout.strip() or "missing, run Repair in the Clipwich folder")
     try:
         cli = whisper_cli()
         line("Speech on the graphics card", bool(cli), cli or "not available, the processor will be used")
@@ -1047,20 +1064,18 @@ def hot(job):
     end = next((x["end"] for x in lines if x["start"] < until < x["end"] and x["end"] - until < 6), until) + 0.3
     end = min(duration, max(end, begin + 5))
     text = " ".join(x["text"] for x in lines if begin - 0.5 <= x["start"] < end)
-    title, hook = m["title"] or "Popular moment", ""
+    title, hook = polite.first(m["title"] or "Popular moment"), ""
     if text:
         try:
             with timed("writing the title"):
                 title, hook = new_words(s["model"], text)
-            import music
-            if music.RUDE.search(hook):
-                hook = "" if music.RUDE.search(title) else title
+            title, hook = polite.first(title), polite.tame(hook)
         except (OSError, RuntimeError, ValueError, KeyError) as e:
             log(f"Keeping Twitch's title: {str(e)[:120]}")
     key = core.key_of(video)
     thumb = core.PROJECTS / f"{key}-hot.jpg"
     run(["ffmpeg", "-y", "-loglevel", "error", "-ss", begin + 2, "-i", video, "-frames:v", "1", "-vf", "scale=240:-2", thumb])
-    clip = {"start": round(begin, 2), "end": round(end, 2), "type": "interesting", "title": title or m["title"], "hook": hook or m["title"][:60], "score": 100,
+    clip = {"start": round(begin, 2), "end": round(end, 2), "type": "interesting", "title": title, "hook": (hook or title)[:60], "score": 100,
             "reason": f"{m['views']:,} people watched this moment on Twitch.", "text": text, "thumb": str(thumb) if thumb.exists() else ""}
     core.write_json(core.project_file(video), {"video": str(video), "duration": duration, "loudness": heard["loudness"], "moments": [clip],
                                                "facecam": None, "note": "", "rev": time.time()})

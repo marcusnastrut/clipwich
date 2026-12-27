@@ -1,19 +1,19 @@
 """Checks the captions of clips that were already made, and makes the wrong ones again.
 
 Captions are part of the picture, so a wrong clip has to be cut again from its stream. When the stream is no longer
-on this computer, only the seconds that are needed are fetched again. The old clip is kept in "Replaced clips"."""
+on this computer, only the seconds that are needed are fetched again. The new clip takes the place of the old one."""
 import difflib, hashlib, re, shutil, tempfile, threading, time, wave
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-import core, engine
+import core, engine, music, polite
 from core import run
 from downloads import Queue, explain
 from engine import log, tell
 
 RECIPES = core.DATA / "recipes"            # how each clip was made: written at every export
 RESULTS = core.DATA / "recheck.json"
-OLD = core.VIDEOS / "Replaced clips"
+OLD = core.VIDEOS / "Replaced clips"     # copies that versions before 9.0 kept; the Space settings can delete them
 LOCK = threading.Lock()
 STYLE = ("shape", "layout", "captions", "color", "position", "hook")
 
@@ -32,7 +32,6 @@ def save_recipe(out, video, words, clip, s, facecam):
     core.write_json(recipe_file(out), {
         "video": str(video), "start": begin, "end": end, "title": clip.get("title", ""), "hook": clip.get("hook", ""), "type": clip.get("type", "clip"),
         "style": {k: s[k] for k in STYLE}, "facecam": facecam, "voice": clip.get("voice"),
-        "track": clip.get("track", ""), "music_level": s.get("music_level", "normal"),
         "words": [w for w in words if begin - 0.1 <= w["start"] < end]})
 
 
@@ -293,8 +292,8 @@ def remake(clip, info, words, wav, s, encoder):
         with engine.timed("getting the stream"):
             file, begin = source(info, wav, tmp, s)
         w, h, _ = engine.probe(file)
-        style = {**s, **info["style"], "music_level": info.get("music_level", "normal")}
-        new = {"title": info["title"], "hook": info["hook"], "type": info["type"], "start": begin, "end": begin + info["seconds"], "voice": info.get("voice"), "track": info.get("track", "")}
+        style = {**s, **info["style"]}
+        new = {"title": info["title"], "hook": info["hook"], "type": info["type"], "start": begin, "end": begin + info["seconds"], "voice": info.get("voice"), "mix": music.mix_of(clip)}
         moved = [{**x, "start": x["start"] + begin, "end": x["end"] + begin} for x in words]
         facecam = info["facecam"]
         if not info["exact"] and (box := old_facecam(clip, file, begin, style["shape"])):
@@ -320,17 +319,11 @@ def remake(clip, info, words, wav, s, encoder):
         if not info["exact"] and s.get("track", True) and layout != "blur":
             out = tmp / "tracked.mp4"
             engine.render(file, moved, new, out, {**style, "layout": layout}, facecam, encoder, (w, h))
-        keep = OLD / clip.parent.name / clip.name
-        if not keep.exists():                        # never lose the very first version
-            keep.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(clip, keep)
-        fresh = clip.with_name(clip.stem + ".new")
-        shutil.copyfile(out, fresh)
         try:
-            fresh.replace(clip)
-        except PermissionError:
-            fresh.unlink(missing_ok=True)
+            core.swap(out, clip)                     # takes the place of the old version, so nothing is stored twice
+        except ValueError:
             raise RuntimeError("the clip is open in another program, close it and try again") from None
+        music.store(clip, new["mix"], out.with_suffix(".dry.m4a"))
         if out.with_suffix(".jpg").exists():
             shutil.copyfile(out.with_suffix(".jpg"), clip.with_suffix(".jpg"))
     # written in the stream's own times, so the next recheck finds the stream again
@@ -450,6 +443,7 @@ def recheck(job):
                         if not words:
                             raise ValueError("nothing is said")
                         info["title"], info["hook"] = engine.new_words(s["model"], " ".join(w["word"] for w in words))
+                        info["title"], info["hook"] = polite.first(info["title"]), polite.first(info["hook"], info["title"])
                         clip.with_suffix(".txt").write_text(f"{info['title']}\n\n#{info['type']} #shorts #clips\n", encoding="utf-8")
                     except Exception as e:
                         log(f"  no new opening text: {str(e)[:120]}")

@@ -3,7 +3,7 @@
 A small web service on your own computer. Send it a YouTube, Twitch or Instagram link, or a video file on this PC,
 and it gives back finished vertical clips. Other programs, scripts, bots and automations can use it.
 
-Start it with `api.bat`. The window shows the address and your key. Leave the window open.
+Start it with `Start API.bat` in the `extra` folder. The window shows the address and your key. Leave the window open.
 
     Address  http://127.0.0.1:8765
     API key  mc_xxxxxxxx…
@@ -12,7 +12,7 @@ The key is also in `%LocalAppData%\MyClipper\api_key.txt`. Send it with every re
 
     Authorization: Bearer mc_xxxxxxxx…        (or the header  X-API-Key: mc_xxxxxxxx…)
 
-Make a new key (the old one stops working): `api.bat --new-key`. Another port: `api.bat --port 8766`.
+Make a new key (the old one stops working): `"Start API.bat" --new-key`. Another port: `"Start API.bat" --port 8766`.
 
 ## Quick start
 
@@ -121,7 +121,7 @@ Failures return JSON like `{ "error": { "code": "invalid_field", "message": "\"s
 ## Good to know
 
 - **One clipping job at a time.** The rest wait in `queued`, because they all use the graphics card. Downloads can run in parallel.
-- **Security.** By default only this computer can reach it, and every request needs the key. `api.bat --host 0.0.0.0` opens it to
+- **Security.** By default only this computer can reach it, and every request needs the key. `"Start API.bat" --host 0.0.0.0` opens it to
   your network: anyone there who has the key can use it, and the connection is not encrypted, so keep the key private.
   A `file` job can read any video on the PC the API runs on, so don't share the key with people you wouldn't give that access.
 - **Restarting.** Finished jobs stay in the list. A job that was running when the API stopped is marked `failed`; start it again.

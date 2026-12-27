@@ -63,12 +63,12 @@ def save_key(client, secret):
     return True
 
 
-def get(path, **params):
+def get(path, fresh=60, **params):
     client, secret = creds()
     if not client:
         raise ValueError("Add your Twitch key first.")
     url = f"{API}/{path}?" + urllib.parse.urlencode({k: v for k, v in params.items() if v not in ("", None)}, doseq=True)
-    if url in CACHE and time.time() - CACHE[url][0] < 60:
+    if url in CACHE and time.time() - CACHE[url][0] < fresh:
         return CACHE[url][1]
     for again in (True, False):
         with LOCK:
@@ -116,6 +116,12 @@ def streamers(language="", game="", search=""):
     faces = {u["id"]: picture(u.get("profile_image_url")) for u in get("users", id=[s["user_id"] for s in live])} if live else {}
     return [{"id": s["user_id"], "login": s["user_login"], "name": s["user_name"], "game": s.get("game_name", ""), "viewers": s["viewer_count"],
              "live": True, "face": faces.get(s["user_id"], "")} for s in live]
+
+
+def viewers(ids):
+    """How many people watch these channels right now. Somebody who isn't in the answer has stopped streaming."""
+    ids = [digits(i) for i in ids][:100]
+    return {s["user_id"]: s["viewer_count"] for s in get("streams", fresh=15, user_id=[i for i in ids if i], first=100)} if any(ids) else {}
 
 
 def clips(who, period="day", language=""):

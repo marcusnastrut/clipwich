@@ -1,8 +1,8 @@
 """Shared paths and helpers."""
-import hashlib, json, os, re, signal, subprocess, sys
+import hashlib, json, os, re, shutil, signal, subprocess, sys, time
 from pathlib import Path
 
-VERSION = "8.3"
+VERSION = "9.0"
 HERE = Path(__file__).resolve().parent
 WINDOWS = os.name == "nt"
 # Kept outside the app folder, so a new version finds the models, downloads and clips again.
@@ -17,7 +17,7 @@ DEFAULTS = {
     "look_for": "Everything", "custom": "", "length": "30-60", "count": 0,
     "whisper": "large-v3-turbo", "model": "qwen3:14b",
     "shape": "9:16", "layout": "follow", "captions": "highlight", "color": "yellow",
-    "position": "low", "hook": True, "track": True, "voices": True, "music": "fit", "music_level": "normal", "channel": "", "yt_name": "", "tt_name": "", "fixes": "Chad = chat, Jinxy = Jynxzi, Jinx-y = Jynxzi",
+    "position": "low", "hook": True, "track": True, "voices": True, "music": "fit", "music_volume": 50, "motion": True, "writer": "local", "channel": "", "yt_name": "", "tt_name": "", "fixes": "Chad = chat, Jinxy = Jynxzi, Jinx-y = Jynxzi",
     "quality": "1080", "connections": 16, "after": "nothing", "browser": "none",
 }
 
@@ -82,6 +82,21 @@ def write_json(path, value):
     tmp = Path(str(path) + ".tmp")
     tmp.write_text(json.dumps(value), encoding="utf-8")
     tmp.replace(path)
+
+
+def swap(new, target):
+    """Put a finished file in the place of an old one. Windows refuses while a player still has the old one open, so try for a moment."""
+    near = Path(str(target) + ".new")
+    shutil.copyfile(new, near)
+    for left in range(20, -1, -1):
+        try:
+            near.replace(target)
+            return
+        except PermissionError:
+            if not left:
+                near.unlink(missing_ok=True)
+                raise ValueError("This clip is open in another program. Close it and try again.") from None
+            time.sleep(0.2)
 
 
 def key_of(video):

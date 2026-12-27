@@ -1,13 +1,14 @@
 """Numbers for the Analysis tab: which streamers are worth clipping, and how the person's own clips do.
 
 Streamers come from Twitch. The person's own videos are read from their public pages, so no password or key is needed."""
-import difflib, json, re, statistics, subprocess, time
+import difflib, json, re, statistics, subprocess, threading, time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import core, post, twitch
 
 FILE = core.DATA / "stats.json"
+READING = threading.Lock()
 PAGES = {"youtube": "https://www.youtube.com/@{}/shorts", "tiktok": "https://www.tiktok.com/@{}"}
 
 
@@ -98,7 +99,16 @@ def streamer_of(title, posts, names):
 
 
 def refresh(accounts):
-    """Read the pages again and remember today's totals, so growth can be shown later."""
+    """Read the pages again and remember the totals, so growth can be shown."""
+    if not READING.acquire(blocking=False):
+        raise ValueError("Your pages are already being read.")
+    try:
+        return read_all(accounts)
+    finally:
+        READING.release()
+
+
+def read_all(accounts):
     old = core.read_json(FILE, {}) or {}
     wanted = {site: name for site, name in accounts.items() if name}
     if not wanted:
@@ -113,22 +123,35 @@ def refresh(accounts):
                 videos += [v for v in old.get("videos", []) if v["site"] == site]
     if len(problems) == len(wanted):
         raise ValueError(" ".join(problems))
-    days = old.get("days", {}) if old.get("accounts", wanted) == wanted else {}
+    same, now = old.get("accounts", wanted) == wanted, time.time()
+    today, total = datetime.now().strftime("%Y-%m-%d"), sum(v["views"] for v in videos)
+    days = old.get("days", {}) if same else {}
+    moments = [m for m in old.get("moments", []) if now - m[0] < 48 * 3600] if same else []      # for the line of today
+    start = old.get("start", {}) if same else {}
+    if start.get("day") != today:                        # what every video had when the day began, for "today"
+        start = {"day": today, "views": {v["url"]: v["views"] for v in (old.get("videos") if same and old.get("videos") else videos)}}
+    # a page that couldn't be read when the day began isn't full of new videos
+    known = {"youtube" if "youtube.com" in url else "tiktok" for url in start["views"]}
+    start["views"].update({v["url"]: v["views"] for v in videos if v["site"] not in known})
     if not problems:
-        days[datetime.now().strftime("%Y-%m-%d")] = sum(v["views"] for v in videos)
-    core.write_json(FILE, {"accounts": wanted, "videos": videos, "days": dict(sorted(days.items())[-400:]), "read": time.time()})
+        days[today] = total
+        if len(moments) < 2 or total != moments[-1][1] or now - moments[-1][0] >= 600:
+            moments.append([round(now), total])
+    core.write_json(FILE, {"accounts": wanted, "videos": videos, "days": dict(sorted(days.items())[-400:]), "moments": moments[-1500:], "start": start, "read": now})
     return {**mine(), "problem": " ".join(problems)}
 
 
 def mine():
     data = core.read_json(FILE, {}) or {}
     videos, (posts, names) = data.get("videos", []), known_posts()
-    groups = {}
+    groups, start = {}, data.get("start", {}).get("views", {}) if data.get("start", {}).get("day") == datetime.now().strftime("%Y-%m-%d") else None
     for v in videos:
+        v["today"] = max(v["views"] - start.get(v["url"], 0), 0) if start is not None else 0      # a new video starts at 0
         v["streamer"] = streamer_of(v["title"], posts, names)
         if v["streamer"]:
             groups.setdefault(v["streamer"], []).append(v["views"])
     return {"videos": sorted(videos, key=lambda v: -v["views"])[:60], "count": len(videos), "total": sum(v["views"] for v in videos),
             "typical": round(statistics.median(v["views"] for v in videos)) if videos else 0, "read": data.get("read", 0), "problem": "",
+            "today": sum(v["today"] for v in videos), "moments": data.get("moments", []),
             "days": [[d, n] for d, n in data.get("days", {}).items()],
             "by": sorted(({"name": n, "typical": round(statistics.median(x)), "count": len(x)} for n, x in groups.items()), key=lambda g: -g["typical"])[:10]}

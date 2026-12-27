@@ -1,5 +1,5 @@
-"""Optional last backup for captions: Groq's free speech recognition (Whisper Large v3).
-Used only when the person saved their own key, and only for the short pieces that the models on this computer couldn't hear."""
+"""Optional help from Groq, only when the person saved their own key: speech recognition for the short pieces that the
+models on this computer couldn't hear, and a bigger AI for titles and descriptions if the person chose that."""
 import io, json, math, os, re, time, urllib.error, urllib.request, uuid, wave
 import core
 
@@ -37,6 +37,19 @@ def call(path, secret, body=None, kind=None):
                                 429: "the free Groq limit is used up for now"}.get(e.code, f"Groq answered with error {e.code}")) from None
         except OSError:
             raise RuntimeError("Groq couldn't be reached. Check your internet connection.") from None
+
+
+def chat(model, messages, schema):
+    """One written answer that follows a schema."""
+    body = {"model": model, "messages": messages, "temperature": 0.8, "max_completion_tokens": 4000, "reasoning_effort": "low",
+            "response_format": {"type": "json_schema", "json_schema": {"name": "texts", "strict": True, "schema": schema}}}
+    secret = key()
+    if not secret:
+        raise RuntimeError("no Groq key saved")
+    got = json.loads(call("/chat/completions", secret, json.dumps(body).encode(), "application/json")["choices"][0]["message"]["content"])
+    if not isinstance(got, dict):
+        raise ValueError("unusable answer")
+    return got
 
 
 def save_key(text):
