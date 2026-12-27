@@ -1,6 +1,6 @@
 ; My Clipper installer. Run build-installer.bat to turn this into dist\My-Clipper-Setup.exe
 #define AppName "My Clipper"
-#define AppVersion "7.3"
+#define AppVersion "7.4"
 #define AppBy "Marcus"
 
 [Setup]
@@ -36,6 +36,7 @@ Source: "app.py"; DestDir: "{app}"; Flags: ignoreversion
 Source: "core.py"; DestDir: "{app}"; Flags: ignoreversion
 Source: "engine.py"; DestDir: "{app}"; Flags: ignoreversion
 Source: "downloads.py"; DestDir: "{app}"; Flags: ignoreversion
+Source: "groq.py"; DestDir: "{app}"; Flags: ignoreversion
 Source: "api.py"; DestDir: "{app}"; Flags: ignoreversion
 Source: "ui.html"; DestDir: "{app}"; Flags: ignoreversion
 Source: "about.json"; DestDir: "{app}"; Flags: ignoreversion

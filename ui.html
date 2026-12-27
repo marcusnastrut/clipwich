@@ -15,7 +15,7 @@ button:hover:not(:disabled){background:#474c55}
 button:disabled{opacity:.45;cursor:default}
 button.go{background:var(--mark);color:#201a0c;font-weight:600}button.go:hover:not(:disabled){background:#ffca5c}
 button.quiet{background:none;color:var(--soft);padding:8px 10px}button.quiet:hover:not(:disabled){background:var(--raised);color:var(--text)}
-input[type=text],input[type=number],select,textarea{background:var(--well);border:1px solid var(--line);border-radius:6px;padding:7px 10px;width:100%}
+input:is([type=text],[type=password]),input[type=number],select,textarea{background:var(--well);border:1px solid var(--line);border-radius:6px;padding:7px 10px;width:100%}
 textarea{resize:vertical;min-height:76px}
 input[type=checkbox]{accent-color:var(--mark);width:17px;height:17px}
 :focus-visible{outline:2px solid var(--mark);outline-offset:2px}
@@ -141,6 +141,10 @@ dialog{background:var(--base);color:var(--text);border:1px solid var(--line);bor
   <div class="set"><h2>Finding moments</h2>
     <label class="field"><span>AI model</span><select data-set="model"><option value="qwen3:14b">Qwen3 14B, recommended for your card</option><option value="qwen3.5:9b">Qwen3.5 9B, newer and smaller</option><option value="gpt-oss:20b">GPT-OSS 20B, tight fit</option></select></label>
     <label class="field"><span>Speech recognition</span><select data-set="whisper"><option value="large-v3-turbo">Best</option><option value="medium">Medium</option><option value="small">Fastest</option></select></label></div>
+  <div class="set"><h2>Extra caption backup (optional)</h2>
+    <p class="hint">If the models on this computer can't make out part of the speech, Groq can try. It's free with your own key. Only the sound of that part is sent to Groq, never the video.</p>
+    <label class="field"><span>Groq key</span><input type="password" id="groqkey" autocomplete="off" spellcheck="false"></label>
+    <div class="row"><button id="groqsave">Test and save</button><button id="groqpage">Get a free key</button><button class="quiet" id="groqoff" hidden>Remove key</button><span class="hint" id="groqtext" role="status"></span></div></div>
   <div class="set"><h2>About</h2><p id="abouttext" class="hint"></p><div class="row"><button id="supportbtn" hidden>&#9829; Support the project</button></div></div>
   <div class="set"><div class="row"><h2>If something isn't working</h2><button class="push" id="check">Check everything</button></div><pre id="log">The log of the last job shows here.</pre></div>
 </section></main>
@@ -169,6 +173,12 @@ all("[data-tab]").forEach(b=>b.onclick=()=>go(b.dataset.tab));all("[data-go]").f
 function fill(){all("[data-set]").forEach(c=>{const v=S.settings[c.dataset.set];c.type==="checkbox"?c.checked=v:c.value=String(v)})}
 all("[data-set]").forEach(c=>c.onchange=()=>{const k=c.dataset.set,old=S.settings[k];
   const v=c.type==="checkbox"?c.checked:typeof old==="number"?Number(c.value):c.value;S.settings[k]=v;act("settings",{[k]:v})});
+
+/* Groq key: only ever sent one way, the window is just told whether there is one */
+$("groqsave").onclick=async()=>{if(!$("groqkey").value.trim())return toast("Paste your Groq key first.");$("groqsave").disabled=true;
+  try{await act("groq_key",{key:$("groqkey").value});$("groqkey").value="";toast("Groq is ready as a backup.");poll()}finally{$("groqsave").disabled=false}};
+$("groqoff").onclick=async()=>{await act("groq_key",{key:""});toast("Key removed.");poll()};
+$("groqpage").onclick=()=>act("groq_page");
 
 /* downloads */
 const rows=new Map(),LIVE=["waiting","starting","downloading","finishing"];
@@ -248,6 +258,7 @@ async function poll(){if(polling)return;polling=true;try{const first=!S,r=await 
   const j=S.job;$("work").hidden=!j.running&&!S.queued;$("worktext").textContent=j.text+(S.queued?` (${S.queued} more waiting)`:"");$("workbar").style.width=j.pct+"%";
   $("joberr").hidden=!j.error||j.kind==="check";$("joberr").textContent=j.error;if(j.log.length){const L=$("log"),t=j.log.join("\n");if(L.textContent!==t){L.textContent=t;L.scrollTop=1e9}}
   const A=S.about;$("support").hidden=$("supportbtn").hidden=!A.donate;$("abouttext").textContent=(A.by?A.name+" by "+A.by+". ":A.name+". ")+(A.license?A.license+" ":"")+(A.donate?"If it saves you time, you can support it with a donation. You never have to.":"");
+  $("groqtext").textContent=S.groq?"On":"Off";$("groqoff").hidden=!S.groq;$("groqkey").placeholder=S.groq?"Saved. Paste a new one to replace it":"gsk_…";
   $("update").disabled=S.update.running;$("updatetext").textContent=S.update.text;
   if(S.rev!==rev){rev=S.rev;await loadProject()}
   if(wasRunning&&!j.running){if(j.error)toast(j.error);else if(j.text!=="Cancelled"){if(j.kind==="export"){toast("Clips exported. They're in your Library.");if(tab==="library")loadLibrary()}if(j.kind==="facecam"){await onTop();toast("Face cam found. It goes on top of your clips.")}}}

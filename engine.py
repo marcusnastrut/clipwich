@@ -3,7 +3,7 @@ Lines starting with @ are progress messages for the window; everything else is l
 import json, os, re, shutil, subprocess, sys, tempfile, threading, time, urllib.error, urllib.request, wave, zipfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-import core
+import core, groq
 from core import run
 
 os.environ.setdefault("OPENCV_LOG_LEVEL", "SILENT")
@@ -277,8 +277,11 @@ def second_tries(size):
     """Other models to use where the first one failed, on the graphics card and then with a separate engine."""
     other = "medium" if size != "medium" else "large-v3-turbo"
     backup = "small" if size != "small" else "medium"
-    return [(f"{other} model", lambda wav, note: on_gpu(wav, other, note)),
-            (f"{backup} model, other engine", lambda wav, note: on_cpu(wav, backup, note))]
+    tries = [(f"{other} model", lambda wav, note: on_gpu(wav, other, note)),
+             (f"{backup} model, other engine", lambda wav, note: on_cpu(wav, backup, note))]
+    if groq.key():
+        tries.append(("Groq backup", lambda wav, note: (tell(50, note + ", with Groq"), groq.listen(wav, LANGUAGE.get("code", "")))[1]))
+    return tries
 
 
 def speech_seconds(audio):
@@ -367,7 +370,7 @@ def listen(video, size, rules=""):
     """Words, sentences, loudness and loud moments; remembered for next time."""
     cache = core.PROJECTS / f"{core.key_of(video)}-{size}.speech2.json"
     saved = core.read_json(cache)
-    if saved and "unclear" in saved:
+    if saved and "unclear" in saved and not (saved["unclear"] and groq.key() and not saved.get("groq")):   # a new key gets a chance
         log("Using the saved transcript")
         return tidy(saved, rules)
     tell(0, "Reading the sound")
@@ -392,7 +395,7 @@ def listen(video, size, rules=""):
             words, unclear = check_words(wav, words, size)
         except Exception as e:                         # the check must never cost a good transcript
             log(f"Couldn't check the transcript: {e}")
-    result = {"words": words, "sentences": [], "loudness": shape, "peaks": peaks, "unclear": unclear}
+    result = {"words": words, "sentences": [], "loudness": shape, "peaks": peaks, "unclear": unclear, "groq": bool(groq.key()) and not groq.TROUBLE}
     core.write_json(cache, result)
     return tidy(result, rules)
 
@@ -843,6 +846,7 @@ def check(job):
     except Exception as e:
         line("Face tracking", False, e)
     line("Video encoder", True, pick_encoder())
+    log(f"{'OK     ' if groq.key() else 'OFF    '}  Groq backup for captions  {'key saved' if groq.key() else 'optional, add a key in Settings'}")
     try:
         model = job["settings"]["model"]
         have = installed_models()

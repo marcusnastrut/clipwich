@@ -3,7 +3,7 @@ import json, mimetypes, os, queue, re, secrets, subprocess, sys, tempfile, threa
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
-import core
+import core, groq
 from downloads import Queue
 
 core.prepare()
@@ -216,6 +216,8 @@ ACTIONS = {
     "facecam": lambda b: save_project(need_video(), facecam=b["box"]),
     "facecam_auto": lambda b: clipper.add("facecam", need_video()),
     "settings": lambda b: change_settings(b),
+    "groq_key": lambda b: groq.save_key(str(b.get("key", ""))),
+    "groq_page": lambda b: bool(webbrowser.open(groq.KEYS_PAGE)),
     "library": lambda b: library(),
     "show": lambda b: show_in_folder(b["path"]) if allowed(b["path"]) else None,
     "folder": lambda b: show_in_folder({"clips": core.CLIPS, "downloads": core.DOWNLOADS}[b["which"]]),
@@ -260,7 +262,7 @@ class Handler(BaseHTTPRequestHandler):
             if url.path == "/state":
                 last_seen = time.time()
                 return self.json({"downloads": downloads.items, "job": clipper.state, "queued": clipper.jobs.qsize(), "rev": clipper.rev,
-                                  "video": clipper.current, "settings": settings, "update": update,
+                                  "video": clipper.current, "settings": settings, "groq": bool(groq.key()), "update": update,
                                   "about": {**core.about(), "donate": bool(core.about()["donate"])}})
             if url.path == "/media" and allowed(q.get("path", "")):
                 return self.media(Path(q["path"]))

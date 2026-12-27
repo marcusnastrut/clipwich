@@ -5,6 +5,10 @@ Start
   2. Double-click setup.bat once. It installs or updates everything.
   3. Open My Clipper from your desktop, or with app.bat.
 
+New in 7.4
+  Optional Groq backup for captions, in Settings. Each person adds their own free key.
+  The key is kept in %LocalAppData%\MyClipper\groq_key.txt. Never share that file.
+
 New in 7.3
   Captions check themselves. Where speech recognition got stuck or skipped talking, the app
   listens again with a second model, then a third. Parts that stay unclear are listed for you.
