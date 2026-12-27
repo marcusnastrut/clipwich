@@ -5,6 +5,10 @@ Start
   2. Double-click setup.bat once. It installs or updates everything.
   3. Open My Clipper from your desktop, or with app.bat.
 
+New in 7.7
+  Faster. Face tracking does less work, and a recheck loads the speech model once for many clips
+  and skips clips that were already right. The log ends with how long each step took.
+
 New in 7.6
   AI face tracking. It recognises the streamer and follows the face cam when it moves, changes size
   or disappears. Faces of game characters are ignored. Turn it off under Face cam if you like.

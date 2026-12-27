@@ -45,10 +45,10 @@ def results():
     return out
 
 
-def remember(clip, status, why):
+def remember(clip, status, why, rules=None):
     with LOCK:
         data = core.read_json(RESULTS, {}) or {}
-        data[name_of(clip)] = {"status": status, "why": why, "mtime": clip.stat().st_mtime}
+        data[name_of(clip)] = {"status": status, "why": why, "mtime": clip.stat().st_mtime, "rules": rules}
         core.write_json(RESULTS, data)
     log(f"{clip.stem}: {why}")
 
@@ -106,12 +106,14 @@ def samples(wav):
         return np.frombuffer(w.readframes(w.getnframes()), np.int16).astype(np.float32) / 32768
 
 
-def hear(wav, size, note):
+def hear(wav, size, note, first_try=None):
     """Listen to one short clip by itself, so nothing said earlier in the stream can confuse it."""
     audio = samples(wav)
     talking, seconds, first = engine.speech_seconds(audio), len(audio) / 16000, None
 
     def main(wav, note):
+        if first_try is not None:
+            return first_try
         try:
             return engine.on_gpu(wav, size, note)
         except Exception as e:
@@ -287,7 +289,8 @@ def old_facecam(clip, video, begin, shape):
 def remake(clip, info, words, wav, s, encoder):
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
-        file, begin = source(info, wav, tmp, s)
+        with engine.timed("getting the stream"):
+            file, begin = source(info, wav, tmp, s)
         w, h, _ = engine.probe(file)
         style = {**s, **info["style"]}
         new = {"title": info["title"], "hook": info["hook"], "type": info["type"], "start": begin, "end": begin + info["seconds"]}
@@ -348,21 +351,52 @@ def recheck(job):
     if not clips:
         raise SystemExit("ERROR: there are no clips to check yet.")
     known, todo, count = projects(), [], Counter()
+    if not every and not job.get("paths"):           # already right, and nothing changed since
+        before = {k: r for k, r in results().items() if r["status"] in ("ok", "fixed") and r.get("rules") == rules}
+        skip = [c for c in clips if str(c) in before]
+        clips = [c for c in clips if str(c) not in before]
+        count["ok"] += len(skip)
+        if skip:
+            log(f"{len(skip)} clips were already checked and right, skipping them")
     with tempfile.TemporaryDirectory() as tmp:
         tmp, heard = Path(tmp), []
+        wavs = [tmp / f"clip{i}.wav" for i in range(len(clips))]
+        ready = {}
+
+        def extract(i):
+            try:
+                sound(clips[i], wavs[i])
+            except (RuntimeError, OSError):
+                pass                                 # reported below, clip by clip
+        if clips:
+            tell(0, "Reading the sound of your clips")
+            with ThreadPoolExecutor(4) as pool, engine.timed("reading sound"):
+                list(pool.map(extract, range(len(clips))))
         for i, clip in enumerate(clips):
             note = f"Checking clip {i + 1} of {len(clips)}"
             tell(i / len(clips) * 50, note)
-            wav = tmp / f"clip{i}.wav"
+            wav = wavs[i]
+            if i % 12 == 0:                          # a dozen clips per start of the speech model
+                group = [k for k in range(i, min(i + 12, len(clips))) if wavs[k].exists()]
+                try:
+                    with engine.timed("listening"):
+                        ready.update(zip(group, engine.on_gpu_many([wavs[k] for k in group], s["whisper"], note)))
+                except Exception as e:
+                    log(f"Listening clip by clip instead: {str(e)[:120]}")
             try:
                 info = info_of(clip, known, s)
                 if info.pop("rough", False):
                     info["exact"] = False
-                sound(clip, wav)
+                if not wav.exists():
+                    raise RuntimeError("it has no sound")
                 engine.LANGUAGE.clear()
+                quick = ready.get(i)
+                if quick and quick[1]:
+                    engine.LANGUAGE["code"] = quick[1]
                 real, engine.tell = engine.tell, lambda pct, text: None      # one progress bar for all clips
                 try:
-                    words, sure = hear(wav, s["whisper"], note)
+                    with engine.timed("listening"):
+                        words, sure = hear(wav, s["whisper"], note, quick[0] if quick else None)
                 finally:
                     engine.tell = real
                 heard.append([clip, info, wav, words, sure, engine.LANGUAGE.get("code", "")])
@@ -390,7 +424,7 @@ def recheck(job):
                 todo.append((item, why or "made again as asked"))
             else:
                 count["ok"] += 1
-                remember(clip, "ok", "Captions look right")
+                remember(clip, "ok", "Captions look right", rules)
         done = 0
         if todo:
             encoder = engine.pick_encoder()
@@ -412,7 +446,7 @@ def recheck(job):
                         info["style"] = {**info["style"], "hook": False}
                 remake(clip, info, words, wav, s, encoder)
                 status = "fixed" if sure else "check"
-                remember(clip, status, f"Fixed: {why}" if sure else f"Made again ({why}), but speech is hard to make out. Watch it before posting.")
+                remember(clip, status, f"Fixed: {why}" if sure else f"Made again ({why}), but speech is hard to make out. Watch it before posting.", rules)
             except (Exception, SystemExit) as e:
                 status = "failed"
                 remember(clip, "failed", f"Not fixed ({why}): {str(e).replace('ERROR: ', '')}")
@@ -423,6 +457,7 @@ def recheck(job):
         with ThreadPoolExecutor(1 if todo and encoder == "libx264" else 2) as pool:
             list(pool.map(fix, todo))
     parts = [f"{count[k]} {text}" for k, text in (("ok", "already right"), ("fixed", "fixed"), ("check", "to check yourself"), ("failed", "not fixed")) if count[k]]
-    summary = f"{len(clips)} clip{'s' * (len(clips) > 1)} checked: " + ", ".join(parts) + "."
+    total = sum(count.values())
+    summary = f"{total} clip{'s' * (total > 1)} checked: " + ", ".join(parts) + "."
     log(summary)
     print("@" + __import__("json").dumps({"summary": summary}), flush=True)

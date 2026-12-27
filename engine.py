@@ -2,6 +2,7 @@
 Lines starting with @ are progress messages for the window; everything else is log text."""
 import json, os, re, shutil, subprocess, sys, tempfile, threading, time, urllib.error, urllib.request, wave, zipfile
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from pathlib import Path
 import core, groq
 from core import run
@@ -22,6 +23,20 @@ LOOK_FOR = {
 
 def log(text):
     print(text, flush=True)
+
+
+TIMES, CLOCK = {}, threading.Lock()
+
+
+@contextmanager
+def timed(step):
+    """Adds up how long each kind of work took; shown at the end of the log."""
+    began = time.time()
+    try:
+        yield
+    finally:
+        with CLOCK:
+            TIMES[step] = TIMES.get(step, 0) + time.time() - began
 
 
 def tell(pct, text):
@@ -154,6 +169,21 @@ def on_gpu(wav, size, note="Listening to the video"):
     if (code := (data.get("result") or {}).get("language")):
         LANGUAGE.setdefault("code", code)
     return join_tokens(data)
+
+
+def on_gpu_many(wavs, size, note):
+    """Several short files in one go, so the speech model is loaded once. Gives [(words, language)], None where it failed."""
+    cli, model = whisper_cli(), core.WHISPER / GGML[size]
+    if not cli or not model.exists():
+        return [None] * len(wavs)                      # one by one also handles the download
+    outs = [w.with_name(w.stem + "-many") for w in wavs]
+    files = [x for w, o in zip(wavs, outs) for x in ("-f", w, "-of", o)]
+    run([cli, "-m", model, *files, "-ojf", "-l", "auto", "-mc", "0", "-t", min(os.cpu_count() or 8, 8)])
+    found = []
+    for o in outs:
+        data = core.read_json(str(o) + ".json")
+        found.append((join_tokens(data), (data.get("result") or {}).get("language", "")) if isinstance(data, dict) and "transcription" in data else None)
+    return found
 
 
 def on_cpu(wav, size, note="Listening on the processor (slower)"):
@@ -381,6 +411,7 @@ def listen(video, size, rules=""):
             log("This video has no sound: " + r.stderr[-200:])
             return {"words": [], "sentences": [], "loudness": [], "peaks": []}
         shape, peaks = loudness(wav)
+        heard_from = time.time()
         log(f"{len(peaks)} loud moments")
         if saved:                                      # heard by an earlier version, only needs the check
             words = saved["words"]
@@ -391,8 +422,10 @@ def listen(video, size, rules=""):
                 log(f"Not using the graphics card: {e}")
                 words = on_cpu(wav, size)
         unclear = []
+        TIMES["listening"] = time.time() - heard_from
         try:
-            words, unclear = check_words(wav, words, size)
+            with timed("checking the transcript"):
+                words, unclear = check_words(wav, words, size)
         except Exception as e:                         # the check must never cost a good transcript
             log(f"Couldn't check the transcript: {e}")
     result = {"words": words, "sentences": [], "loudness": shape, "peaks": peaks, "unclear": unclear, "groq": bool(groq.key()) and not groq.TROUBLE}
@@ -513,7 +546,8 @@ def find(job):
             for i, lines in enumerate(blocks.values()):
                 tell(i / len(blocks) * 100, f"Choosing moments, part {i + 1} of {len(blocks)}")
                 try:
-                    got = ask(s["model"], lines, want, length)
+                    with timed("choosing moments"):
+                        got = ask(s["model"], lines, want, length)
                 except (ValueError, KeyError) as e:   # one bad answer shouldn't lose the rest
                     log(f"Part {i + 1} gave no usable answer: {e}")
                     continue
@@ -761,7 +795,8 @@ def render(video, words, clip, out, s, facecam, encoder, size):
     if s.get("track", True) and s["layout"] != "blur":
         try:
             import track
-            parts = track.follow(video, begin, end - begin, size, facecam if s["layout"] == "facecam" else None, probe(video)[2])
+            with timed("face tracking"):
+                parts = track.follow(video, begin, end - begin, size, facecam if s["layout"] == "facecam" else None, probe(video)[2])
         except Exception as e:                         # never lose a clip because of the tracking
             log(f"Face tracking didn't work here: {type(e).__name__} {str(e)[:120]}")
     if s["layout"] == "facecam" and parts:
@@ -813,10 +848,11 @@ def render(video, words, clip, out, s, facecam, encoder, size):
             (tmp / "moves.txt").write_text("".join(f"{t} crop x {x};\n" for t, x in path), encoding="utf-8")
             full = "sendcmd=f=moves.txt," + graph
         length = end - begin
-        r = run(["ffmpeg", "-y", "-loglevel", "error", "-ss", begin, "-i", video.resolve(), "-t", length,
-                 "-vf", full + ",ass=subs.ass", "-af", f"loudnorm=I=-14:TP=-1.5,afade=t=out:st={max(length - 0.3, 0)}:d=0.3",
-                 "-ar", "48000", "-c:v", encoder, *QUALITY[encoder], "-pix_fmt", "yuv420p", "-movflags", "+faststart",
-                 "-c:a", "aac", "-b:a", "192k", out.resolve()], cwd=tmp)
+        with timed("making the video"):
+            r = run(["ffmpeg", "-y", "-loglevel", "error", "-ss", begin, "-i", video.resolve(), "-t", length,
+                     "-vf", full + ",ass=subs.ass", "-af", f"loudnorm=I=-14:TP=-1.5,afade=t=out:st={max(length - 0.3, 0)}:d=0.3",
+                     "-ar", "48000", "-c:v", encoder, *QUALITY[encoder], "-pix_fmt", "yuv420p", "-movflags", "+faststart",
+                     "-c:a", "aac", "-b:a", "192k", out.resolve()], cwd=tmp)
     if r.returncode:
         out.unlink(missing_ok=True)
         raise RuntimeError(" ".join(core.clean_lines(r.stderr))[-300:] or "ffmpeg stopped without saying why")
@@ -919,5 +955,11 @@ def recheck(job):
 if __name__ == "__main__":
     sys.modules["engine"] = sys.modules["__main__"]   # recheck.py uses this same copy
     core.prepare()
+    started = time.time()
     task = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
     {"find": find, "export": export, "facecam": facecam, "check": check, "recheck": recheck}[task["task"]](task)
+    if TIMES:
+        def spent(t):
+            return f"{int(t) // 60} min {int(t) % 60} s" if t >= 60 else f"{t:.0f} s"
+        log("Time: " + spent(time.time() - started) + " in total. " + ", ".join(f"{k} {spent(v)}" for k, v in sorted(TIMES.items(), key=lambda x: -x[1]))
+            + (" (several clips run at once, so these add up to more)" if sum(TIMES.values()) > time.time() - started else ""))

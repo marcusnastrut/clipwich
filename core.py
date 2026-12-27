@@ -2,7 +2,7 @@
 import hashlib, json, os, re, signal, subprocess, sys
 from pathlib import Path
 
-VERSION = "7.6"
+VERSION = "7.7"
 HERE = Path(__file__).resolve().parent
 WINDOWS = os.name == "nt"
 # Kept outside the app folder, so a new version finds the models, downloads and clips again.

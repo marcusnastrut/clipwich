@@ -3,6 +3,7 @@
 Two small AI models work together on this computer: YuNet finds every face in the picture, and SFace tells which of
 them is the streamer, so faces of game characters or guests are ignored. Nothing about a face is saved."""
 import subprocess, threading
+from concurrent.futures import ThreadPoolExecutor
 import numpy as np
 import core, engine
 from engine import log
@@ -11,7 +12,7 @@ FACE_ID = "https://github.com/opencv/opencv_zoo/raw/main/models/face_recognition
 RATE, WIDTH = 5, 1280              # pictures checked per second, and how wide they are
 SAME = 0.36                        # how alike two faces must be to count as one person (SFace's own advice)
 AROUND = (0.9, 0.6, 2.8, 2.4)      # a face cam reaches this many face sizes left and above, and is this wide and high
-LOCK, KNOWN = threading.Lock(), {}
+LOCK, KNOWN, BUSY = threading.Lock(), {}, {}
 
 
 def frames(video, begin, seconds, rate, width, size):
@@ -47,17 +48,20 @@ class Eyes:
             except Exception as e:
                 log(f"Tracking without face recognition: {str(e)[:120]}")
 
-    def __call__(self, frame):
+    def __call__(self, frame, trust=None):
+        """trust: where the streamer was a moment ago, if nothing moved there. A face still in that spot needs no second look."""
         H, W = frame.shape[:2]
         if not self.find.net:
             return [(f, None) for f in self.find(frame)]
         self.find.net.setInputSize((W, H))
         _, rows = self.find.net.detect(frame)
-        out = []
-        for r in rows if rows is not None else []:
+        out, rows = [], rows if rows is not None else []
+        if trust and sum(near((r[0] / W, r[1] / H, r[2] / W, r[3] / H), trust) for r in rows) != 1:
+            trust = None
+        for r in rows:
             x, y, w, h = (float(v) for v in r[:4])
             print_ = None
-            if self.id and w >= 24:
+            if self.id and w >= 24 and not trust:
                 v = self.id.feature(self.id.alignCrop(frame, r)).flatten().astype(np.float32)
                 print_ = v / max(float(np.linalg.norm(v)), 1e-6)
             out.append(((x / W, y / H, w / W, h / H), print_))
@@ -69,35 +73,53 @@ def inside(face, box):
     return box[0] <= x <= box[0] + box[2] and box[1] <= y <= box[1] + box[3]
 
 
+def moments(video, size, duration, count=48):
+    """Single pictures spread over the whole video."""
+    if duration <= 180:                             # short: one pass is quicker than jumping around
+        for _, frame in frames(video, 0, duration, count / max(duration, 1), WIDTH, size):
+            yield frame
+        return
+
+    def one(i):
+        return next((f for _, f in frames(video, duration * (i + 0.5) / count, 0.5, 2, WIDTH, size)), None)
+    with ThreadPoolExecutor(6) as pool:
+        for first in range(0, count, 12):           # a dozen at a time, so they don't all sit in memory
+            yield from (f for f in pool.map(one, range(first, min(first + 12, count))) if f is not None)
+
+
 def learn(video, size, duration, marked, eyes):
-    """Who is the streamer? The person seen at the most moments of the whole video, or in the box that was marked."""
+    """Clips of one stream are made side by side: only the first one has to find out who the streamer is."""
     key = (str(video), tuple(marked or ()))
     with LOCK:
-        if key in KNOWN:
-            return KNOWN[key]
+        turn = BUSY.setdefault(key, threading.Lock())
+    with turn:
+        if key not in KNOWN:
+            KNOWN[key] = recognise(video, size, duration, marked, eyes)
+        return KNOWN[key]
+
+
+def recognise(video, size, duration, marked, eyes):
+    """Who is the streamer? The person seen at the most moments of the whole video, or in the box that was marked."""
     people = []                                     # [fingerprints, moments seen, moments seen in the box, faces in the box, all faces]
-    for i in range(48):
-        at = duration * (i + 0.5) / 48
-        for _, frame in frames(video, at, 0.5, 2, WIDTH, size):
-            seen = set()
-            for face, mark in eyes(frame):
-                if mark is None:
-                    continue
-                alike = [max(float(mark @ m) for m in p[0]) for p in people]
-                k = int(np.argmax(alike)) if alike and max(alike) > SAME else len(people)
-                if k == len(people):
-                    people.append([[], 0, 0, [], []])
-                p = people[k]
-                if len(p[0]) < 12:
-                    p[0].append(mark)
-                if k not in seen:
-                    seen.add(k)
-                    p[1] += 1 + (0.7 if any(near(face, f) for f in p[4]) else 0)   # a cam sits still, game characters walk about
-                    p[4].append(face)
-                    if marked and inside(face, marked):
-                        p[2] += 1
-                        p[3].append(face)
-            break
+    for frame in moments(video, size, duration):
+        seen = set()
+        for face, mark in eyes(frame):
+            if mark is None:
+                continue
+            alike = [max(float(mark @ m) for m in p[0]) for p in people]
+            k = int(np.argmax(alike)) if alike and max(alike) > SAME else len(people)
+            if k == len(people):
+                people.append([[], 0, 0, [], []])
+            p = people[k]
+            if len(p[0]) < 12:
+                p[0].append(mark)
+            if k not in seen:
+                seen.add(k)
+                p[1] += 1 + (0.7 if any(near(face, f) for f in p[4]) else 0)   # a cam sits still, game characters walk about
+                p[4].append(face)
+                if marked and inside(face, marked):
+                    p[2] += 1
+                    p[3].append(face)
     best = max(people, key=lambda p: (p[2] * 2 + p[1]), default=None)
     who = {"marks": best[0] if best and best[1] >= 2 else [], "around": AROUND}
     if best and len(best[3]) >= 2:                  # keep the margins the person drew around the face
@@ -106,8 +128,6 @@ def learn(video, size, duration, marked, eyes):
         around = ((x - bx) / w, (y - by) / h, bw / w, bh / h)
         if 1 < around[2] < 9 and 1 < around[3] < 9:
             who["around"] = around
-    with LOCK:
-        KNOWN[key] = who
     return who
 
 
@@ -226,9 +246,19 @@ def follow(video, begin, length, size, marked, duration):
     """What to show when: [{"from", "to", "mode": "cam" | "full" | "none", "box", "faces"}], or [] if no streamer was found."""
     eyes = Eyes()
     who = learn(video, size, duration, marked, eyes)
-    seen, last, shoulders, home, gone, faces = [], None, None, None, False, []
+    seen, last, shoulders, home, gone, faces, checked = [], None, None, None, False, [], -9.0
+    skipped = True
     for t, frame in frames(video, begin, length, RATE, WIDTH, size):
-        face = pick(eyes(frame), who["marks"], last)
+        calm = home is not None and not gone and faces and t - faces[-1][0] < 0.5 and float(np.abs(body(frame, home) - shoulders).mean()) < 8
+        if calm and not skipped:                    # nothing moved: every second picture is enough
+            skipped, shoulders = True, body(frame, home)
+            seen.append((t, last, True))
+            continue
+        skipped = False
+        sure = calm and t - checked < 2             # but look properly who it is every two seconds
+        if not sure:
+            checked = t
+        face = pick(eyes(frame, last if sure else None), who["marks"], last)
         if face:
             if home is None or not near(face, home):
                 home = face
