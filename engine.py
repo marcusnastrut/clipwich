@@ -135,7 +135,7 @@ def on_gpu(wav, size):
         fetch(f"https://huggingface.co/ggerganov/whisper.cpp/resolve/main/{GGML[size]}", model, "Getting the speech model")
     out = wav.with_name("speech")
     tell(0, "Listening to the video")
-    proc = subprocess.Popen([str(cli), "-m", str(model), "-f", str(wav), "-ojf", "-of", str(out), "-l", "auto",
+    proc = subprocess.Popen([str(cli), "-m", str(model), "-f", str(wav), "-ojf", "-of", str(out), "-l", "auto", "-mc", "0",
                              "-t", str(min(os.cpu_count() or 8, 8)), "-pp"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                             text=True, encoding="utf-8", errors="replace", creationflags=core.NOWIN)
     tail = []
@@ -164,7 +164,69 @@ def on_cpu(wav, size):
     return words
 
 
-def sentences(words):
+def plain(word):
+    return re.sub(r"[^\w']", "", word.lower())
+
+
+def drop_loops(words):
+    """Speech recognition sometimes gets stuck and invents the same phrase again and again. Keep it once."""
+    # the same sentence over and over with other bits in between
+    lines, seen, kept = split(words), {}, []
+    for line in lines:
+        seen.setdefault(" ".join(plain(w["word"]) for w in line), []).append(line[0]["start"])
+    for line in lines:
+        key, at = " ".join(plain(w["word"]) for w in line), line[0]["start"]
+        close = [t for t in seen[key] if abs(t - at) < 45]
+        if len(line) >= 3 and len(close) >= 4 and any(t < at for t in close):
+            continue
+        kept += line
+    words = kept
+    # the same few words directly after each other
+    keys, out, i = [plain(w["word"]) for w in words], [], 0
+    while i < len(words):
+        for n in range(1, 13):
+            phrase, times = keys[i:i + n], 1
+            while len(phrase) == n and keys[i + times * n:i + (times + 1) * n] == phrase:
+                times += 1
+            span = words[min(i + times * n, len(words)) - 1]["end"] - words[i]["start"]
+            if times >= 4 and n >= 3 or times >= 8 and span > 8:      # "no no no no" is real, 8 seconds of it isn't
+                out += words[i:i + n]
+                i += times * n
+                break
+        else:
+            out.append(words[i])
+            i += 1
+    return out
+
+
+def fix_words(words, rules):
+    """Replace misheard words, from a setting like "Chad = chat, Jinxy = Jynxzi"."""
+    swap = {}
+    for rule in rules.split(","):
+        wrong, _, right = rule.partition("=")
+        if wrong.strip() and right.strip():
+            swap[wrong.strip().lower()] = right.strip()
+    out, sentence_start = [], True
+    for w in words:
+        m = re.fullmatch(r"(\W*)(.*?)((?:'s)?\W*)", w["word"], re.S)
+        if m and (right := swap.get(m[2].lower())):
+            if sentence_start:
+                right = right[0].upper() + right[1:]
+            w = {**w, "word": m[1] + right + m[3]}
+        sentence_start = w["word"].endswith((".", "!", "?"))
+        out.append(w)
+    return out
+
+
+def tidy(heard, rules):
+    before = heard["words"]
+    words = fix_words(drop_loops(before), rules)
+    if len(words) < len(before):
+        log(f"Removed {len(before) - len(words)} words that speech recognition had repeated by mistake")
+    return {**heard, "words": words, "sentences": sentences(words)}
+
+
+def split(words):
     out, cur = [], []
     for w in words:
         if cur and w["start"] - cur[-1]["end"] > 2:
@@ -174,15 +236,25 @@ def sentences(words):
             out.append(cur); cur = []
     if cur:
         out.append(cur)
-    return [{"start": c[0]["start"], "end": c[-1]["end"], "text": " ".join(w["word"] for w in c)} for c in out]
+    return out
 
 
-def listen(video, size):
+def sentences(words):
+    """Lines of speech. "fresh" marks a real beginning, not the middle of a long sentence."""
+    lines, out = split(words), []
+    for i, c in enumerate(lines):
+        last = lines[i - 1][-1] if i else None
+        fresh = not last or last["word"].endswith((".", "!", "?")) or c[0]["start"] - last["end"] > 1
+        out.append({"start": c[0]["start"], "end": c[-1]["end"], "text": " ".join(w["word"] for w in c), "fresh": fresh})
+    return out
+
+
+def listen(video, size, rules=""):
     """Words, sentences, loudness and loud moments; remembered for next time."""
-    cache = core.PROJECTS / f"{core.key_of(video)}-{size}.speech.json"
+    cache = core.PROJECTS / f"{core.key_of(video)}-{size}.speech2.json"
     if (saved := core.read_json(cache)):
         log("Using the saved transcript")
-        return saved
+        return tidy(saved, rules)
     tell(0, "Reading the sound")
     with tempfile.TemporaryDirectory() as tmp:
         wav = Path(tmp) / "sound.wav"
@@ -197,9 +269,9 @@ def listen(video, size):
         except Exception as e:
             log(f"Not using the graphics card: {e}")
             words = on_cpu(wav, size)
-    result = {"words": words, "sentences": sentences(words), "loudness": shape, "peaks": peaks}
+    result = {"words": words, "sentences": [], "loudness": shape, "peaks": peaks}
     core.write_json(cache, result)
-    return result
+    return tidy(result, rules)
 
 
 # ------------------------------------------------------------------ choosing moments
@@ -269,7 +341,9 @@ def choose(found, heard, duration, length, count):
             c["score"] = min(100, c["score"] + 8)
     for c in sorted(found, key=lambda c: -c["score"]):
         begin = max(float(c["start"]), 0)
-        begin = min((s["start"] for s in lines if abs(s["start"] - begin) < 3), key=lambda x: abs(x - begin), default=begin)
+        near = [s["start"] for s in lines if s["fresh"] and abs(s["start"] - begin) < 6] or \
+               [s["start"] for s in lines if abs(s["start"] - begin) < 3]     # a real beginning if there is one
+        begin = min(near, key=lambda x: abs(x - begin), default=begin)
         end = min(max(float(c["end"]), begin + length[0]), begin + length[1])
         end = next((s["end"] for s in lines if s["start"] < end < s["end"] and s["end"] - end < 5), end) + 0.25
         end = min(end, duration)
@@ -286,7 +360,7 @@ def choose(found, heard, duration, length, count):
 def find(job):
     video, s = Path(job["video"]), job["settings"]
     duration = probe(video)[2]
-    heard = listen(video, s["whisper"])
+    heard = listen(video, s["whisper"], s.get("fixes", ""))
     length = tuple(int(n) for n in s["length"].split("-"))
     want = s["custom"].strip() or LOOK_FOR.get(s["look_for"], LOOK_FOR["Everything"])
     found, note = [], ""
@@ -447,10 +521,12 @@ def clean(text):
     return re.sub(r"\s+", " ", text.replace("{", "(").replace("}", ")").replace("\\", "/")).strip()
 
 
-def captions(words, begin, end, size, s, hook):
+def captions(words, begin, end, size, s, hook, hook_at=0.07):
     W, H = size
     base = W if W < H else H
     margin = int(H * {"low": 0.22, "middle": 0.45, "high": 0.68}[s["position"]])
+    # hook_at is where the text box starts; a negative number is where it ends, so it grows upwards
+    anchor, hook_margin = (8, int(H * hook_at)) if hook_at >= 0 else (2, int(H * (1 + hook_at)) + 14)
     lines = [f"""[Script Info]
 ScriptType: v4.00+
 PlayResX: {W}
@@ -460,7 +536,7 @@ WrapStyle: 0
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, OutlineColour, BackColour, Bold, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
 Style: Cap,Arial,{base // 13},&H00FFFFFF,&H00000000,&H00000000,-1,{3 if s["captions"] == "box" else 1},6,0,2,60,60,{margin},1
-Style: Hook,Arial,{base // 18},&H00000000,&H00FFFFFF,&H00FFFFFF,-1,3,12,0,8,80,80,{int(H * 0.07)},1
+Style: Hook,Arial,{base // 18},&H00000000,&H00FFFFFF,&H00FFFFFF,-1,3,12,0,{anchor},80,80,{hook_margin},1
 
 [Events]
 Format: Layer, Start, End, Style, Text"""]
@@ -477,13 +553,18 @@ Format: Layer, Start, End, Style, Text"""]
             groups.append([w])
         else:
             g.append(w)
-    for g in groups:
+    for i, g in enumerate(groups):
+        # never longer than the start of the next caption, or two would be stacked on screen
+        limit = groups[i + 1][0]["start"] if i + 1 < len(groups) else end
         texts = [clean(w["word"]) for w in g]
         if s["captions"] != "highlight":
-            add(g[0]["start"], g[-1]["end"], "Cap", " ".join(texts))
+            add(g[0]["start"], min(g[-1]["end"], limit), "Cap", " ".join(texts))
             continue
         for n, w in enumerate(g):
             stop = g[n + 1]["start"] if n + 1 < len(g) else max(w["end"], w["start"] + 0.2)
+            stop = min(stop, limit)
+            if stop <= w["start"]:
+                continue
             add(w["start"], stop, "Cap", " ".join(
                 f"{{\\c{COLORS[s['color']]}}}{t}{{\\c&H00FFFFFF&}}" if k == n else t for k, t in enumerate(texts)))
     return "\n".join(lines) + "\n"
@@ -501,14 +582,36 @@ QUALITY = {"h264_amf": ["-quality", "quality", "-rc", "cqp", "-qp_i", "18", "-qp
            "libx264": ["-crf", "18", "-preset", "medium"]}
 
 
+def hook_spot(video, begin, graph, H, tmp):
+    """Highest place for the opening text where it doesn't cover a face."""
+    try:
+        import cv2
+        faces, seen = Faces(), []
+        for n, at in enumerate((0.3, 1.5, 3)):
+            still = tmp / f"look{n}.jpg"
+            run(["ffmpeg", "-y", "-loglevel", "error", "-ss", begin + at, "-i", video.resolve(), "-frames:v", "1", "-vf", graph, still], cwd=tmp)
+            frame = cv2.imread(str(still))
+            if frame is not None:
+                seen += [(y - 0.1 * h, y + 1.1 * h) for _, y, _, h in faces(frame)]
+    except Exception as e:
+        log(f"Couldn't check where the face is: {str(e)[:120]}")
+        return 0.07
+    tall = 160 / H                                     # room for two lines
+    for spot in (0.07, 0.03, 0.15, 0.25, 0.35, 0.45, 0.55):
+        if all(spot + tall < top or spot > low for top, low in seen):
+            return spot
+    return 0.07
+
+
 def render(video, words, clip, out, s, facecam, encoder, size):
     begin, end = float(clip["start"]), float(clip["end"])
     (W, H), (w, h) = SIZES[s["shape"]], size
     cover = "scale={0}:{1}:force_original_aspect_ratio=increase:flags=lanczos,crop={0}:{1},setsar=1"
-    path = []
+    path, hook_at = [], None
     if s["layout"] == "facecam" and facecam:
         x, y, fw, fh = facecam
         top = int(H * 0.4) // 2 * 2
+        hook_at = -top / H                             # just above the line between face cam and game
         graph = (f"split[a][b];[a]crop=iw*{fw}:ih*{fh}:iw*{x}:ih*{y},{cover.format(W, top)}[top];"
                  f"[b]{cover.format(W, H - top)}[low];[top][low]vstack")
     elif s["layout"] == "blur":
@@ -525,7 +628,9 @@ def render(video, words, clip, out, s, facecam, encoder, size):
     hook = (clip.get("hook") or clip.get("title", "")) if s["hook"] else ""
     with tempfile.TemporaryDirectory() as tmp:   # ffmpeg runs in here, so no path needs escaping
         tmp = Path(tmp)
-        (tmp / "subs.ass").write_text(captions(words, begin, end, (W, H), s, hook), encoding="utf-8")
+        if hook and hook_at is None:
+            hook_at = hook_spot(video, begin, graph, H, tmp)
+        (tmp / "subs.ass").write_text(captions(words, begin, end, (W, H), s, hook, hook_at or 0.07), encoding="utf-8")
         full = graph
         if len(path) > 1:
             (tmp / "moves.txt").write_text("".join(f"{t} crop x {x};\n" for t, x in path), encoding="utf-8")
@@ -551,7 +656,7 @@ def export(job):
     w, h, _ = probe(video)
     if min(w, h) < 1080:
         log(f"The video is only {w}x{h}, so clips will look soft.")
-    words = listen(video, s["whisper"])["words"] if s["captions"] != "none" else []
+    words = listen(video, s["whisper"], s.get("fixes", ""))["words"] if s["captions"] != "none" else []
     facecam = job.get("facecam")
     if s["layout"] == "facecam" and not facecam:
         tell(0, "Looking for the face cam")

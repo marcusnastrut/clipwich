@@ -1,6 +1,6 @@
 ; My Clipper installer. Run build-installer.bat to turn this into dist\My-Clipper-Setup.exe
 #define AppName "My Clipper"
-#define AppVersion "7.1"
+#define AppVersion "7.2"
 #define AppBy "Marcus"
 
 [Setup]

@@ -16,7 +16,7 @@ DEFAULTS = {
     "look_for": "Everything", "custom": "", "length": "30-60", "count": 0,
     "whisper": "large-v3-turbo", "model": "qwen3:14b",
     "shape": "9:16", "layout": "follow", "captions": "highlight", "color": "yellow",
-    "position": "low", "hook": True,
+    "position": "low", "hook": True, "fixes": "Chad = chat, Jinxy = Jynxzi, Jinx-y = Jynxzi",
     "quality": "1080", "connections": 16, "after": "nothing", "browser": "none",
 }
 
