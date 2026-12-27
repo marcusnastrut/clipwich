@@ -1,6 +1,6 @@
 ; Clipwich installer. Run build-installer.bat to turn this into dist\Clipwich-Setup.exe
 #define AppName "Clipwich"
-#define AppVersion "8.0"
+#define AppVersion "8.1"
 #define AppBy "Marcus"
 
 [Setup]
@@ -41,6 +41,8 @@ Source: "recheck.py"; DestDir: "{app}"; Flags: ignoreversion
 Source: "track.py"; DestDir: "{app}"; Flags: ignoreversion
 Source: "post.py"; DestDir: "{app}"; Flags: ignoreversion
 Source: "twitch.py"; DestDir: "{app}"; Flags: ignoreversion
+Source: "stats.py"; DestDir: "{app}"; Flags: ignoreversion
+Source: "FONT-LICENSE.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "api.py"; DestDir: "{app}"; Flags: ignoreversion
 Source: "ui.html"; DestDir: "{app}"; Flags: ignoreversion
 Source: "about.json"; DestDir: "{app}"; Flags: ignoreversion

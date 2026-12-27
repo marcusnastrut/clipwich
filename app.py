@@ -3,7 +3,7 @@ import json, mimetypes, os, queue, re, secrets, subprocess, sys, tempfile, threa
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
-import core, groq, post, recheck, twitch
+import core, groq, post, recheck, stats, twitch
 from downloads import Queue
 
 core.prepare()
@@ -231,6 +231,22 @@ def trending(b):
     return {"streamers": who, "games": twitch.games()}
 
 
+def who_to_clip(b):
+    return {**stats.streamers(b.get("language", ""), b.get("game", "")), "games": twitch.games()}
+
+
+def read_stats(b):
+    names = {"youtube": stats.account(b.get("youtube", "")), "tiktok": stats.account(b.get("tiktok", ""))}
+    change_settings({"yt_name": names["youtube"], "tt_name": names["tiktok"]})
+    return stats.refresh(names)
+
+
+def open_video_page(b):
+    if not re.fullmatch(r"https://www\.(youtube\.com/shorts/[\w\-]+|tiktok\.com/@[\w.\-]+/video/\d+)", str(b["url"])):
+        raise ValueError("That isn't one of your videos.")
+    webbrowser.open(b["url"])
+
+
 def clip_this(b):
     c = b["clip"]
     if any(i.get("hot", {}).get("id") == c["id"] and i["status"] in ("waiting", "starting", "downloading", "finishing") for i in downloads.items):
@@ -276,6 +292,10 @@ ACTIONS = {
     "hot_clips": lambda b: twitch.clips(b["who"], b.get("period", "day")),
     "hot_watch": lambda b: bool(webbrowser.open(twitch.clip_page(b["url"]))),
     "clip_this": clip_this,
+    "who_to_clip": who_to_clip,
+    "my_stats": lambda b: stats.mine(),
+    "read_stats": read_stats,
+    "open_video_page": open_video_page,
     "post": lambda b: post.details(own_clip(b), settings),
     "post_save": post_save,
     "post_ideas": post_ideas,

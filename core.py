@@ -2,7 +2,7 @@
 import hashlib, json, os, re, signal, subprocess, sys
 from pathlib import Path
 
-VERSION = "8.0"
+VERSION = "8.1"
 HERE = Path(__file__).resolve().parent
 WINDOWS = os.name == "nt"
 # Kept outside the app folder, so a new version finds the models, downloads and clips again.
@@ -17,7 +17,7 @@ DEFAULTS = {
     "look_for": "Everything", "custom": "", "length": "30-60", "count": 0,
     "whisper": "large-v3-turbo", "model": "qwen3:14b",
     "shape": "9:16", "layout": "follow", "captions": "highlight", "color": "yellow",
-    "position": "low", "hook": True, "track": True, "channel": "", "fixes": "Chad = chat, Jinxy = Jynxzi, Jinx-y = Jynxzi",
+    "position": "low", "hook": True, "track": True, "channel": "", "yt_name": "", "tt_name": "", "fixes": "Chad = chat, Jinxy = Jynxzi, Jinx-y = Jynxzi",
     "quality": "1080", "connections": 16, "after": "nothing", "browser": "none",
 }
 
