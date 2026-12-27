@@ -6,9 +6,7 @@ Start
   3. Open My Clipper from your desktop, or with app.bat.
 
 License
-  Open polyformproject.org, find the PolyForm Shield License 1.0.0 and copy its text.
-  Paste it under the notice in LICENSE-template.txt and save the file as LICENSE.txt.
-  The installer shows it and installs it automatically.
+  PolyForm Shield 1.0.0. Free to use, also for your own channels. Not for sale or as a paid service. See LICENSE.txt.
 
 Make a setup.exe to share
   Double-click build-installer.bat once. It installs the free Inno Setup tool, then makes
