@@ -27,6 +27,8 @@ def number(text):
 def clock_seconds(text):
     total = 0.0
     for part in str(text).strip().split(":"):
+        if not re.fullmatch(r"\s*\d+(\.\d*)?\s*", part):    # float() also takes "inf", "nan" and "-5"
+            raise ValueError(f"not a time: {text}")
         total = total * 60 + float(part)
     return total
 
@@ -95,7 +97,9 @@ class Queue:
     def retry(self, id):
         item = self.find(id)
         if item["status"] in ("failed", "cancelled"):
-            item.update(status="waiting", error="", pct=0, speed=0, eta=0)
+            # a new item, because the cancelled one may still have a thread waiting for its turn
+            again = {**item, "id": next(self.ids), "status": "waiting", "error": "", "pct": 0, "speed": 0, "eta": 0}
+            self.items[self.items.index(item)] = item = again
             threading.Thread(target=self._work, args=(item,), daemon=True).start()
 
     def remove(self, id):
